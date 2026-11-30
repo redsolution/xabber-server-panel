@@ -1,13 +1,18 @@
+from datetime import timedelta
+
 from django.db import IntegrityError, transaction
 from django.test import TestCase
+from django.utils import timezone
 
 from xabber_server_panel.base_modules.config.models import Module
+from xabber_server_panel.base_modules.users.models import User
 from xabber_server_panel.base_modules.modules.models import (
     PluginReleaseNotification,
 )
 
 from xabber_server_panel.base_modules.modules.utils import (
-    get_installed_module_updates, select_module_update,
+    get_installed_module_updates, queue_plugin_update_notifications,
+    select_module_update,
 )
 
 
@@ -160,4 +165,76 @@ class PluginUpdateSelectionTests(TestCase):
             'name': 'gallery',
             'release': version,
             'track': track,
+        }
+
+
+class PluginNotificationQueueTests(TestCase):
+
+    def test_only_active_non_expired_admins_are_queued(self):
+        active = self._user('active', is_admin=True)
+        future = self._user(
+            'future',
+            is_admin=True,
+            expires=timezone.now() + timedelta(hours=1),
+        )
+        self._user(
+            'expired',
+            is_admin=True,
+            expires=timezone.now() - timedelta(seconds=1),
+        )
+        self._user('blocked', is_admin=True, status='BLOCKED')
+        self._user('regular', is_admin=False)
+
+        created = queue_plugin_update_notifications([self._update()])
+
+        self.assertEqual(
+            {item.recipient_jid for item in created},
+            {active.full_jid, future.full_jid},
+        )
+        self.assertEqual(PluginReleaseNotification.objects.count(), 2)
+
+    def test_repeated_poll_does_not_duplicate_notifications(self):
+        self._user('admin', is_admin=True)
+        update = self._update()
+
+        first = queue_plugin_update_notifications([update])
+        second = queue_plugin_update_notifications([update])
+
+        self.assertEqual(len(first), 1)
+        self.assertEqual(second, [])
+        self.assertEqual(PluginReleaseNotification.objects.count(), 1)
+
+    def test_new_release_creates_a_new_notification(self):
+        self._user('admin', is_admin=True)
+        first_update = self._update(version='24.10.1')
+        second_update = self._update(version='24.10.2')
+
+        queue_plugin_update_notifications([first_update])
+        queue_plugin_update_notifications([second_update])
+
+        self.assertEqual(PluginReleaseNotification.objects.count(), 2)
+
+    @staticmethod
+    def _user(username, **values):
+        defaults = {
+            'host': 'example.com',
+            'status': 'ACTIVE',
+            'is_admin': False,
+        }
+        defaults.update(values)
+        return User.objects.create(username=username, **defaults)
+
+    @staticmethod
+    def _update(version='24.10.1', track='free'):
+        return {
+            'module': Module(
+                name='gallery',
+                version='24.10',
+                track='free',
+            ),
+            'release': {
+                'name': 'gallery',
+                'release': version,
+                'track': track,
+            },
         }

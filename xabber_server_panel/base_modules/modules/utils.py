@@ -1,10 +1,14 @@
 from django.shortcuts import reverse
+from django.contrib.auth import get_user_model
+from django.db.models import Q
 from django.http import HttpRequest
 from django.utils import timezone
 from django.contrib import messages
 
 from xabber_server_panel.base_modules.config.models import Module
-from xabber_server_panel.base_modules.modules.models import XServicesToken
+from xabber_server_panel.base_modules.modules.models import (
+    PluginReleaseNotification, XServicesToken,
+)
 from xabber_server_panel.utils import check_versions
 from xabber_server_panel.api.api import XabberServicesApi
 
@@ -103,6 +107,56 @@ def get_installed_module_updates(available_modules, installed_modules=None):
             })
 
     return updates
+
+
+def get_plugin_notification_recipients():
+    """Return active, non-expired XMPP administrators."""
+
+    user_model = get_user_model()
+    return user_model.objects.filter(
+        is_admin=True,
+        status='ACTIVE',
+    ).filter(
+        Q(expires__isnull=True) | Q(expires__gt=timezone.now())
+    )
+
+
+def queue_plugin_update_notifications(updates, recipients=None):
+    """Create missing per-recipient delivery records for selected updates."""
+
+    if recipients is None:
+        recipients = get_plugin_notification_recipients()
+    recipients = list(recipients)
+
+    created_notifications = []
+    for update in updates:
+        if not isinstance(update, dict):
+            continue
+
+        module = update.get('module')
+        release = update.get('release')
+        if module is None or not isinstance(release, dict):
+            continue
+
+        version = release.get('release')
+        track = release.get('track')
+        if not all(isinstance(value, str) and value for value in (
+                module.name, version, track)):
+            continue
+
+        for recipient in recipients:
+            notification, created = (
+                PluginReleaseNotification.objects.get_or_create(
+                    plugin_name=module.name,
+                    version=version,
+                    track=track,
+                    recipient_jid=recipient.full_jid,
+                )
+            )
+            if created:
+                created_notifications.append(notification)
+
+    return created_notifications
 
 
 def get_available_modules(available_modules):
