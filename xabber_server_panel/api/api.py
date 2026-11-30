@@ -499,22 +499,28 @@ class PluginsApi(BaseAPI):
     def _create_error_messages(self):
         pass
 
-    def get_plugins(self, data: dict = {}):
+    def get_plugins(self, data=None):
 
         url = '/plugins/'
+        params = dict(data or {})
+        params.setdefault('verified', 'true')
+        params['xabber_server_panel_version'] = xabber_server_panel_version
 
-        data['xabber_server_panel_version'] = xabber_server_panel_version
-        data['xmpp_server_version'] = get_xmpp_version()
+        xmpp_server_version = get_xmpp_version()
+        if xmpp_server_version:
+            params['xmpp_server_version'] = xmpp_server_version.strip()
 
-        self._call_method('get', url, data)
+        self._call_method('get', url, params)
 
-        if not self.errors:
-            plugins = parse_available_modules(self.response.content)
-        else:
-            plugins = {}
+        if self.errors:
+            return {}
 
-        return plugins
-    
+        try:
+            return parse_available_modules(self.response.content)
+        except Exception:
+            self._add_error('Invalid plugins response.')
+            return {}
+
     def get_purchased_plugins(self, key):
         url = '/plugins/purchased/'
 
