@@ -249,3 +249,28 @@ This design keeps coupling between the two projects low, works for panels with
 no public inbound address, and does not lose events when a panel or its XMPP
 server is temporarily unavailable.
 
+
+## 10. Implementation and validation status (2026-11-30)
+
+The plan is implemented on the panel branch `feature/sync-plugin-versions` and the plugin catalog branch `feature/plugin-release-api-filters`.
+
+Implemented:
+
+- independent optional API filters, including `verified`, `track`, `panel_version`, and `xmpp_version`; `name` may be omitted to retrieve all matching plugins;
+- numeric calendar-version comparison and latest-release selection per track;
+- a persistent per-recipient queue with deduplication, a five-attempt limit, and stored errors;
+- update selection for installed modules only, with paid-track priority;
+- domain-only sender delivery through `ejabberdctl send_message`;
+- the `sync_plugins_versions` management command with a non-blocking `fcntl` lock;
+- a built-in `*/15 * * * *` cron job that is disabled by default and enabled by the common `activate_base_cronjobs` action.
+
+Integration validation confirmed that:
+
+- the verified and compatibility filters exclude ineligible releases;
+- a paid release takes priority over a newer free release and repeated polling does not create duplicates;
+- online delivery works;
+- an offline message is persisted in MAM with `example.com` as its sender;
+- Xabber Web renders the domain-only sender correctly, as manually confirmed;
+- the temporary test user, queue record, and MAM data were removed after validation.
+
+Final automated validation passed 29 panel tests and 5 `xabber-plugins` tests. Django system checks found no errors in either project, and there are no unrecorded migrations for the changed `modules` and `crontab` applications.
