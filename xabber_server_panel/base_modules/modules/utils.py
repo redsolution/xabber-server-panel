@@ -50,6 +50,61 @@ def get_installed_tracks():
     return installed_tracks
 
 
+def select_module_update(module, available_tracks):
+    """Return the preferred strictly newer release for an installed module."""
+
+    if module.custom or not isinstance(available_tracks, dict):
+        return None
+
+    if module.track == 'paid':
+        preferred_tracks = ('paid',)
+    elif module.track == 'free':
+        preferred_tracks = ('paid', 'free')
+    else:
+        return None
+
+    if not isinstance(module.version, str):
+        return None
+
+    for track in preferred_tracks:
+        release = available_tracks.get(track)
+        if not isinstance(release, dict):
+            continue
+
+        release_version = release.get('release')
+        if not isinstance(release_version, str):
+            continue
+
+        if check_versions(module.version, release_version).get('success'):
+            return release
+
+    return None
+
+
+def get_installed_module_updates(available_modules, installed_modules=None):
+    """Match a plugin catalog against installed modules."""
+
+    if not isinstance(available_modules, dict):
+        return []
+
+    if installed_modules is None:
+        installed_modules = Module.objects.filter(custom=False)
+
+    updates = []
+    for module in installed_modules:
+        release = select_module_update(
+            module,
+            available_modules.get(module.name, {}),
+        )
+        if release:
+            updates.append({
+                'module': module,
+                'release': release,
+            })
+
+    return updates
+
+
 def get_available_modules(available_modules):
     modules_data = []
 
