@@ -1,133 +1,140 @@
 {% extends 'modules/base.html' %}
 {% load config_tags base_tags static %}
 
-{% block content %}
+{% block section_title %}
     <div class="mb-4 col-12">
+        <h2 class="mb-1">Modules</h2>
+        <p class="text-body-secondary mb-0">Manage installed extensions, updates and premium upgrades.</p>
+    </div>
+{% endblock %}
+
+{% block content %}
+    <div class="mb-4 col-12 border-bottom">
         {% include 'modules/parts/links.html' %}
     </div>
 
     {% if installed_modules %}
-        <div class="mb-4">
-            <div class="table-adaptive position-relative">
-                <table class="table table-striped mb-0">
-                    <thead>
-                        <tr>
-                            <th>#</th>
-                            <th>Name</th>
-                            <th>Version</th>
-                            <th class="text-sm-nowrap">Creation Date</th>
-                            <th>Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for module in installed_modules.values %}
-                            <tr>
-                                <td data-title="#">{{ forloop.counter }}</td>
-                                <td data-title="Name">
-                                    <div class="d-flex flex-column mw-600">
+        <div class="row row-cols-1 row-cols-lg-2 row-cols-xxl-3 g-4 mb-4">
+            {% for module in installed_modules.values %}
+                <div class="col">
+                    <article class="card h-100 shadow-sm">
+                        <div class="card-body d-flex flex-column p-4">
+                            <div class="d-flex align-items-start gap-3 mb-3">
+                                <div class="avatar avatar-64 rounded-3 border bg-body-tertiary flex-shrink-0 overflow-hidden">
+                                    {% if module.icon %}
+                                        <img class="img-fluid" src="{{ module.icon }}" alt="{{ module.display_name }} icon">
+                                    {% else %}
+                                        <i class="bi bi-boxes fs-2 text-body-secondary"></i>
+                                    {% endif %}
+                                </div>
+                                <div class="flex-grow-1 overflow-hidden">
+                                    <div class="d-flex align-items-start justify-content-between gap-2">
                                         <div>
-                                            <a {% if module.name in available_modules %}href="{% url 'modules:detail' module_name=module.name track=module.track %}"{% endif %}>{{ module.display_name }}</a>
-                                            {% if module.track == 'paid' or 'paid' in module.tracks and module.tracks|length == 1 %}
-                                                <span class="text-secondary">
-                                                    Premium
-                                                </span>
-                                            {% endif %}
+                                            <h3 class="h5 mb-1">
+                                                {% if module.name in available_modules %}
+                                                    <a class="link-body-emphasis text-decoration-none" href="{% url 'modules:detail' module_name=module.name track=module.track %}">{{ module.display_name }}</a>
+                                                {% else %}
+                                                    {{ module.display_name }}
+                                                {% endif %}
+                                            </h3>
+                                            <span class="text-body-secondary small font-monospace">{{ module.name }}</span>
                                         </div>
-                                        {% if module.description %}
-                                            <small class="mt-1">
-                                                {{ module.description }}
-                                            </small>
-                                        {% endif %}
-                                        {% if module.update_links.buy %}
-                                            <div class="mt-1">
-                                                <a href="{% url 'modules:detail' module_name=module.name track='paid' %}">Premium version available.</a>
-                                            </div>
-                                        {% endif %}
-                                    </div>
-                                </td>
-                                <td data-title="Version">
-                                    <div class="d-flex align-items-center">
-                                        {{ module.version }}
-                                        {% if module.custom %}
-                                            <div class="icon-link text-warning fs-5 ms-2" data-bs-toggle="tooltip" data-bs-placement="top" data-bs-title="This is a handle uploaded module. Can't update this module from modules market.">
-                                                <i class="bi bi-exclamation-triangle-fill d-flex"></i>
-                                            </div>
-                                        {% elif module.update_links.upgrade %}
-                                            <div class="icon-link text-warning fs-5 ms-2" data-bs-toggle="tooltip" data-bs-placement="top" data-bs-title="New version available.">
-                                                <i class="bi bi-exclamation-triangle-fill d-flex"></i>
-                                            </div>
-                                        {% elif module.update_links.buy %}
-                                            <div class="icon-link text-warning fs-5 ms-2" data-bs-toggle="tooltip" data-bs-placement="top" data-bs-title="Premium version available.">
-                                                <i class="bi bi-exclamation-triangle-fill d-flex"></i>
-                                            </div>
-                                        {% endif %}
-                                    </div>
-                                </td>
-
-                                <td data-title="Creation Date">
-                                    {{ module.created_installed|date:'Y.m.d' }}
-                                </td>
-
-                                {% if settings_write_permissions %}
-                                    <td data-title="Actions">
-                                        <div class="d-flex">
+                                        {% if settings_write_permissions %}
                                             <div class="dropdown">
-                                                <div class="fs-5" role="button" data-bs-toggle="dropdown" aria-expanded="false">
-                                                    <i class="bi bi-three-dots-vertical d-flex"></i>
-                                                </div>
-
+                                                <button class="btn btn-sm btn-light border" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Module actions">
+                                                    <i class="bi bi-three-dots-vertical"></i>
+                                                </button>
                                                 <ul class="dropdown-menu dropdown-menu-end">
+                                                    {% if module.update_links.upgrade %}
+                                                        <li><a class="dropdown-item" href="{{ module.update_links.upgrade }}"><i class="bi bi-arrow-up-circle me-2"></i>Update</a></li>
+                                                    {% endif %}
                                                     <li>
-                                                        <a class="dropdown-item text-wrap text-danger {% if module.track == 'paid' %}check-internet-connection{% endif %}"
-                                                         data-delete-href="{% url 'modules:delete_module' module=module.name %}"
-                                                         data-delete-name="Module" data-delete-target="{{ module.verbose_name }}"
-                                                         {% if not module.track == 'paid' %}data-bs-toggle="modal" data-bs-target="#delete_modal"{% endif %} type="button">
-                                                            Delete
+                                                        <a class="dropdown-item text-danger {% if module.track == 'paid' %}check-internet-connection{% endif %}"
+                                                           data-delete-href="{% url 'modules:delete_module' module=module.name %}"
+                                                           data-delete-name="Module"
+                                                           data-delete-target="{{ module.display_name }}"
+                                                           {% if not module.track == 'paid' %}data-bs-toggle="modal" data-bs-target="#delete_modal"{% endif %}
+                                                           role="button">
+                                                            <i class="bi bi-trash me-2"></i>Delete
                                                         </a>
                                                     </li>
-                                                    {% if module.update_links.upgrade %}
-                                                        <li>
-                                                            <a class="dropdown-item text-wrap" href="{{ module.update_links.upgrade }}">
-                                                                Update
-                                                            </a>
-                                                        </li>
-                                                    {% endif %}
                                                 </ul>
                                             </div>
-                                        </div>
-                                    </td>
+                                        {% endif %}
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="d-flex flex-wrap gap-2 mb-3">
+                                <span class="badge text-bg-success">Installed</span>
+                                {% if module.track == 'paid' %}
+                                    <span class="badge text-bg-primary">Premium</span>
+                                {% elif module.custom %}
+                                    <span class="badge text-bg-warning">Custom</span>
+                                {% else %}
+                                    <span class="badge text-bg-secondary">Free</span>
                                 {% endif %}
-                            </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
+                                <span class="badge border text-body">v{{ module.version }}</span>
+                            </div>
+
+                            {% if module.description %}
+                                <p class="text-body-secondary flex-grow-1">{{ module.description }}</p>
+                            {% else %}
+                                <p class="text-body-secondary flex-grow-1">No description is available for this module.</p>
+                            {% endif %}
+
+                            {% if module.custom %}
+                                <div class="alert alert-warning py-2 small" role="alert">
+                                    <i class="bi bi-exclamation-triangle-fill me-1"></i>
+                                    Manually uploaded modules cannot be updated from the catalogue.
+                                </div>
+                            {% elif module.update_links.upgrade %}
+                                <div class="alert alert-info py-2 small" role="alert">
+                                    <i class="bi bi-arrow-up-circle-fill me-1"></i> A new version is available.
+                                </div>
+                            {% elif module.update_links.buy %}
+                                <div class="alert alert-info py-2 small" role="alert">
+                                    <i class="bi bi-stars me-1"></i> A premium version is available.
+                                </div>
+                            {% endif %}
+
+                            <div class="d-flex align-items-center justify-content-between gap-3 pt-3 border-top">
+                                <small class="text-body-secondary">
+                                    <i class="bi bi-calendar3 me-1"></i>{{ module.created_installed|date:'Y.m.d' }}
+                                </small>
+                                <a class="btn btn-success" href="{% url module.name|add:':info' %}">
+                                    <i class="bi bi-gear me-1"></i> Manage
+                                </a>
+                            </div>
+                        </div>
+                    </article>
+                </div>
+            {% endfor %}
+        </div>
+    {% else %}
+        <div class="card border-0 bg-body-tertiary">
+            <div class="card-body text-center py-5 px-4">
+                <i class="bi bi-box-seam fs-1 text-body-secondary"></i>
+                <h3 class="h5 mt-3">No modules installed</h3>
+                <p class="text-body-secondary">Browse the catalogue to extend your server.</p>
+                <a class="btn btn-primary" href="{% url 'modules:catalogue' %}">Open catalogue</a>
             </div>
         </div>
     {% endif %}
 
-    {% if settings_write_permissions %}
-        {% include 'modules/parts/xservices_auth_modal.html' %}
-    {% endif %}
-
+    {% if settings_write_permissions %}{% include 'modules/parts/xservices_auth_modal.html' %}{% endif %}
     {% include 'modules/parts/installing_module.html' %}
-
     {% include 'modules/parts/removing_module.html' %}
 
     <div class="modal fade" id="warning_modal" tabindex="-1" aria-labelledby="warning_modal_label" aria-hidden="true">
         <div class="modal-dialog modal-dialog-scrollable">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h1 class="modal-title fs-5" id="delete_modal_label"></h1>
+                    <h1 class="modal-title fs-5" id="warning_modal_label"></h1>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
-
-                <div class="modal-body">
-                    <div class="alert alert-warning m-0"></div>
-                </div>
-
-                <div class="modal-footer">
-                    <a class="btn btn-primary" data-bs-dismiss="modal" href="">Ok</a>
-                </div>
+                <div class="modal-body"><div class="alert alert-warning m-0"></div></div>
+                <div class="modal-footer"><a class="btn btn-primary" data-bs-dismiss="modal" href="">OK</a></div>
             </div>
         </div>
     </div>

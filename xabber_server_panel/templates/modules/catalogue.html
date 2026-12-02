@@ -2,16 +2,18 @@
 {% load config_tags base_tags static %}
 
 {% block section_title %}
-    <div class="mb-4 col-12 d-flex flex-column flex-lg-row">
-        <h2 class="me-0 me-lg-auto mb-2 mb-lg-0">
-            Modules
-        </h2>
+    <div class="mb-4 col-12 d-flex flex-column flex-lg-row align-items-lg-center gap-3">
+        <div class="me-lg-auto">
+            <h2 class="mb-1">Modules</h2>
+            <p class="text-body-secondary mb-0">Extend your server with additional features and integrations.</p>
+        </div>
 
-        <div class="d-flex align-items-center ms-0 ms-lg-2 mt-2 mt-sm-0">
+        <div class="d-flex align-items-center">
             <div class="license-account-js {% if not request.session.xs_token %}d-none{% endif %}">
                 <div class="dropdown">
-                    <button class="btn btn-primary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
-                        Licensed as <span>{{ request.session.xs_token.jid }}</span>
+                    <button class="btn btn-outline-primary dropdown-toggle d-flex align-items-center gap-2" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+                        <i class="bi bi-patch-check-fill" aria-hidden="true"></i>
+                        <span>Licensed as {{ request.session.xs_token.jid }}</span>
                     </button>
 
                     <ul class="dropdown-menu">
@@ -25,7 +27,8 @@
             </div>
 
             <div class="license-connect-js {% if request.session.xs_token %}d-none{% endif %}">
-                <a class="btn btn-primary xservices-auth-js" role="button">
+                <a class="btn btn-primary xservices-auth-js d-flex align-items-center gap-2" role="button">
+                    <i class="bi bi-key" aria-hidden="true"></i>
                     Connect to license server
                 </a>
             </div>
@@ -34,7 +37,7 @@
 {% endblock %}
 
 {% block content %}
-    <div class="mb-4 col-12">
+    <div class="mb-4 col-12 border-bottom">
         {% include 'modules/parts/links.html' %}
     </div>
 

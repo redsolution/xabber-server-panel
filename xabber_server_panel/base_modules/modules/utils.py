@@ -20,6 +20,7 @@ def get_installed_modules(modules):
     # Handle installed modules
     for module_name, installed_module in installed_modules.items():
         available_module_data = modules.get(module_name, {})
+        current_release = available_module_data.get(installed_module.track, {})
         module_info = {
             'name': module_name,
             'display_name': installed_module.verbose_name or module_name,
@@ -30,6 +31,7 @@ def get_installed_modules(modules):
             'custom': installed_module.custom,
             'created_installed': installed_module.created,
             'description': installed_module.description,
+            'icon': current_release.get('icon'),
             'update_links': check_module_versions(installed_module, available_module_data),
         }
         modules_data[module_name] = module_info
