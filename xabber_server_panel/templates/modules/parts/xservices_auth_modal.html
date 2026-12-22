@@ -1,69 +1,84 @@
-<div class="modal fade stepper-modal" id="xservices_auth" tabindex="-1" aria-labelledby="xservices_auth_label" aria-hidden="true" data-action>
-    <div class="modal-dialog modal-xl modal-dialog-scrollable modal-fullscreen-xl-down">
-        <div class="modal-content">
-
-            <div class="modal-header">
-                <h1 class="modal-title fs-3" id="xservices_auth_label">Login Xabber Services</h1>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal fade stepper-modal" id="xservices_auth" tabindex="-1" aria-labelledby="xservices_auth_label" aria-describedby="xservices_auth_description" aria-hidden="true" data-action>
+    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable modal-fullscreen-md-down">
+        <div class="modal-content overflow-hidden shadow">
+            <div class="modal-header border-0 px-3 px-lg-4 pt-3 pb-2">
+                <div class="d-flex align-items-center gap-3">
+                    <div class="d-flex align-items-center justify-content-center rounded-circle text-bg-primary flex-shrink-0 avatar avatar-48">
+                        <i class="bi bi-key-fill fs-5" aria-hidden="true"></i>
+                    </div>
+                    <div>
+                        <h1 class="modal-title fs-4 mb-1" id="xservices_auth_label">Connect Xabber Services</h1>
+                        <p class="text-body-secondary small mb-0" id="xservices_auth_description">Use your Xabber Account to access licensed modules.</p>
+                    </div>
+                </div>
+                <button type="button" class="btn-close align-self-start" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
 
-            <div class="modal-body">
-                <div class="row">
-                    <div class="col-12 col-md-6">
+            <div class="modal-body p-0">
+                <div class="row g-0">
+                    <div class="col-lg-7 px-3 px-lg-4 py-3">
                         <div class="stepper stepper-default">
                             <div class="stepper__step active" data-step="1">
                                 <div class="stepper__head">
-                                    <div class="stepper__head-icon">
-                                        1
-                                    </div>
+                                    <div class="stepper__head-icon">1</div>
                                     <div class="stepper__head-text">
-                                        Login to Xabber Services
+                                        <div class="fw-semibold">Enter your account</div>
+                                        <small class="text-body-secondary">We will send a one-time confirmation code.</small>
                                     </div>
                                 </div>
-                                <div class="stepper__content pt-0 pt-lg-3 pb-3">
+                                <div class="stepper__content pt-0 pt-lg-2 pb-3 ps-0 ps-md-5 pe-0">
                                     <form class="xservices-login-js" action="{% url 'modules:xservices_login' %}" method="POST" enctype="multipart/form-data" data-keep-submit-enabled>
                                         {% csrf_token %}
 
-                                        <input class="form-control" type="text" name="jid" placeholder="username@example.com">
+                                        <label class="form-label fw-medium" for="xservices_jid">Xabber ID</label>
+                                        <div class="input-group input-group-lg">
+                                            <span class="input-group-text">
+                                                <i class="bi bi-person" aria-hidden="true"></i>
+                                            </span>
+                                            <input class="form-control" id="xservices_jid" type="text" name="jid" placeholder="username@example.com" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+                                        </div>
+                                        <div class="form-text">Enter the full Xabber ID associated with your licenses.</div>
 
-                                        <div class="stepper__error d-none text-danger mt-1"></div>
+                                        <div class="stepper__error alert alert-danger d-none py-2 mt-3 mb-0" role="alert"></div>
 
-                                        <div class="overflow-hidden">
-                                            <div class="d-flex flex-wrap mt-3 mb-n3 me-n3">
-                                                <button class="btn btn-primary me-3 mb-3" type="submit" name="save">
-                                                    Next
-                                                </button>
-                                            </div>
+                                        <div class="d-grid d-sm-flex mt-4">
+                                            <button class="btn btn-primary btn-lg px-4" type="submit" name="save">
+                                                Continue <i class="bi bi-arrow-right ms-1" aria-hidden="true"></i>
+                                            </button>
                                         </div>
                                     </form>
                                 </div>
                             </div>
+
                             <div class="stepper__step" data-step="2">
                                 <div class="stepper__head">
-                                    <div class="stepper__head-icon">
-                                        2
-                                    </div>
+                                    <div class="stepper__head-icon">2</div>
                                     <div class="stepper__head-text">
-                                        Confirm code
+                                        <div class="fw-semibold">Confirm connection</div>
+                                        <small class="text-body-secondary">Enter the code sent to your Xabber Account.</small>
                                     </div>
                                 </div>
-                                <div class="stepper__content pt-0 pt-lg-3 pb-3">
+                                <div class="stepper__content pt-0 pt-lg-2 pb-3 ps-0 ps-md-5 pe-0">
                                     <form class="xservices-confirm-js" action="{% url 'modules:xservices_confirm' %}" method="POST" enctype="multipart/form-data" data-resend-url="{% url 'modules:xservices_resend_code' %}" data-keep-submit-enabled>
                                         {% csrf_token %}
 
-                                        <input class="form-control" type="text" name="code">
+                                        <label class="form-label fw-medium" for="xservices_code">Confirmation code</label>
+                                        <div class="input-group input-group-lg">
+                                            <span class="input-group-text">
+                                                <i class="bi bi-shield-check" aria-hidden="true"></i>
+                                            </span>
+                                            <input class="form-control font-monospace" id="xservices_code" type="text" name="code" placeholder="Enter code" autocomplete="one-time-code" inputmode="numeric" required>
+                                        </div>
 
-                                        <div class="stepper__error d-none text-danger mt-1"></div>
+                                        <div class="stepper__error alert alert-danger d-none py-2 mt-3 mb-0" role="alert"></div>
 
-                                        <div class="overflow-hidden">
-                                            <div class="d-flex flex-wrap mt-3 mb-n3 me-n3">
-                                                <button class="btn btn-primary me-3 mb-3" type="submit" name="save">
-                                                    Confirm
-                                                </button>
-                                                <button class="btn btn-outline-primary me-3 mb-3 xservices-resend-code-js" type="button" disabled>
-                                                    Resend code
-                                                </button>
-                                            </div>
+                                        <div class="d-grid d-sm-flex gap-2 mt-4">
+                                            <button class="btn btn-primary btn-lg px-4" type="submit" name="save">
+                                                <i class="bi bi-check2 me-1" aria-hidden="true"></i> Confirm
+                                            </button>
+                                            <button class="btn btn-outline-primary btn-lg xservices-resend-code-js" type="button" disabled>
+                                                Resend code
+                                            </button>
                                         </div>
                                     </form>
                                 </div>
@@ -71,28 +86,42 @@
                         </div>
                     </div>
 
-                    <div class="col-12 col-md-6 mt-2 mt-md-0">
-                        <div class="text-secondary">
-                            <p>
-                                To install paid or premium modules from the Catalog, connect your Xabber Account.
-                            </p>
-                            <p>
-                                This authorizes your server to access modules you've purchased or subscribed to via Xabber Services — even if your server admin login is different (perfect for teams or multiple deployments).
-                            </p>
-                            <p>
-                                Once connected:
-                            </p>
-                            <ul>
-                                <li>Licensed modules appear and install with one click in the Catalog.</li>
-                                <li>Switch accounts anytime to use different sets of licenses.</li>
-                                <li>Uninstall a module → the license slot frees up automatically for use elsewhere.</li>
-                            </ul>
-                            <p>
-                                It's quick and secure — your Xabber Account powers the best decentralized XMPP experience without compromising control.
-                            </p>
+                    <aside class="col-lg-5 bg-body-tertiary border-start p-3 p-lg-4">
+                        <h2 class="h5 mb-3">One account, all licenses</h2>
+                        <p class="text-body-secondary small mb-4">Connect the account used to purchase or subscribe to premium modules. Your panel administrator account can be different.</p>
+
+                        <div class="d-flex gap-3 mb-4">
+                            <i class="bi bi-cloud-arrow-down-fill text-primary fs-4" aria-hidden="true"></i>
+                            <div>
+                                <h3 class="h6 mb-1">Install in one click</h3>
+                                <p class="text-body-secondary small mb-0">Licensed modules become available directly in the catalogue.</p>
+                            </div>
                         </div>
-                    </div>
+
+                        <div class="d-flex gap-3 mb-4">
+                            <i class="bi bi-arrow-repeat text-primary fs-4" aria-hidden="true"></i>
+                            <div>
+                                <h3 class="h6 mb-1">Use licenses flexibly</h3>
+                                <p class="text-body-secondary small mb-0">Disconnect or switch accounts whenever your deployment changes.</p>
+                            </div>
+                        </div>
+
+                        <div class="d-flex gap-3">
+                            <i class="bi bi-shield-lock-fill text-primary fs-4" aria-hidden="true"></i>
+                            <div>
+                                <h3 class="h6 mb-1">Secure confirmation</h3>
+                                <p class="text-body-secondary small mb-0">Connection requires a short-lived code sent to your account.</p>
+                            </div>
+                        </div>
+                    </aside>
                 </div>
+            </div>
+
+            <div class="modal-footer justify-content-start border-0 bg-body-tertiary px-3 px-lg-4 py-3">
+                <small class="text-body-secondary">
+                    <i class="bi bi-info-circle me-1" aria-hidden="true"></i>
+                    Connecting does not change your server administrator credentials.
+                </small>
             </div>
         </div>
     </div>

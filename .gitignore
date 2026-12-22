@@ -148,3 +148,4 @@ GitHub.sublime-settings
 *.tar.gz
 .codex
 /DOCUMENTATION_RU.txt
+/docs/

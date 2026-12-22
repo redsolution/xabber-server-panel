@@ -660,6 +660,7 @@ def check_hosts(api):
 
 def parse_available_modules(available_modules_xml):
     plugins = {}
+    list_fields = {'images'}
 
     xml_data = ET.fromstring(available_modules_xml)
 
@@ -669,7 +670,9 @@ def parse_available_modules(available_modules_xml):
         for child in plugin:
             value = child.text.strip() if child.text else None
 
-            if child.tag in plugin_dict:
+            if child.tag in list_fields:
+                plugin_dict.setdefault(child.tag, []).append(value)
+            elif child.tag in plugin_dict:
                 # если тег уже был — превращаем в список
                 if not isinstance(plugin_dict[child.tag], list):
                     plugin_dict[child.tag] = [plugin_dict[child.tag]]

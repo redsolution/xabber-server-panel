@@ -1,61 +1,146 @@
 {% extends 'modules/base.html' %}
 {% load config_tags base_tags static %}
 
-{% block content %}
+{% block section_title %}
     <div class="mb-4 col-12">
+        <h2 class="mb-1">Upload module</h2>
+        <p class="text-body-secondary mb-0">Install a custom or offline module package manually.</p>
+    </div>
+{% endblock %}
+
+{% block content %}
+    <div class="mb-4 col-12 border-bottom">
         {% include 'modules/parts/links.html' %}
     </div>
 
-    <div>
-        <p>
-            The Catalog provides a curated list of tested and officially supported modules — install them with one click when your server has internet access.
-        </p>
-        <p>
-            Use Upload only if:
-        </p>
-        <ul>
-            <li>
-                Your XMPP server has no internet connection (download module files manually from <a target="_blank" href="https://www.xabber.com">xabber.com</a> first)
-            </li>
-            <li>
-                You're installing a custom-built or private module not available in the Catalog
-            </li>
-        </ul>
-        <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#upload_module" role="button">
-            Upload module
-        </button>
+    <div class="row g-4 align-items-stretch">
+        <div class="col-lg-7">
+            <section class="card h-100 shadow-sm">
+                <div class="card-body d-flex flex-column p-4 p-xl-5">
+                    <div class="d-flex align-items-center gap-3 mb-4">
+                        <div class="d-flex align-items-center justify-content-center rounded-3 text-bg-primary flex-shrink-0 avatar avatar-64">
+                            <i class="bi bi-file-earmark-arrow-up fs-2" aria-hidden="true"></i>
+                        </div>
+                        <div>
+                            <h3 class="h4 mb-1">Install from a package</h3>
+                            <p class="text-body-secondary mb-0">Upload a module archive directly from your computer.</p>
+                        </div>
+                    </div>
+
+                    <p>Use manual upload when the module is not available in the catalogue or when the server cannot access the internet.</p>
+
+                    <div class="d-flex gap-3 mb-3">
+                        <i class="bi bi-wifi-off text-primary fs-5" aria-hidden="true"></i>
+                        <div>
+                            <h4 class="h6 mb-1">Offline installation</h4>
+                            <p class="text-body-secondary small mb-0">Download the package on another device and transfer it to this server.</p>
+                        </div>
+                    </div>
+
+                    <div class="d-flex gap-3 mb-4">
+                        <i class="bi bi-code-square text-primary fs-5" aria-hidden="true"></i>
+                        <div>
+                            <h4 class="h6 mb-1">Private or custom modules</h4>
+                            <p class="text-body-secondary small mb-0">Install modules developed specifically for your organization or deployment.</p>
+                        </div>
+                    </div>
+
+                    <div class="mt-auto">
+                        {% if settings_write_permissions %}
+                            <button class="btn btn-primary btn-lg" type="button" data-bs-toggle="modal" data-bs-target="#upload_module">
+                                <i class="bi bi-upload me-2" aria-hidden="true"></i>Choose module package
+                            </button>
+                        {% else %}
+                            <div class="alert alert-warning mb-0" role="alert">
+                                <i class="bi bi-lock-fill me-1" aria-hidden="true"></i>
+                                Write permission is required to upload modules.
+                            </div>
+                        {% endif %}
+                    </div>
+                </div>
+            </section>
+        </div>
+
+        <div class="col-lg-5">
+            <aside class="card h-100 border-0 bg-body-tertiary">
+                <div class="card-body p-4">
+                    <h3 class="h5 mb-3">Package requirements</h3>
+
+                    <ul class="list-group list-group-flush mb-4">
+                        <li class="list-group-item bg-transparent px-0 d-flex gap-3">
+                            <i class="bi bi-file-zip-fill text-primary" aria-hidden="true"></i>
+                            <div>
+                                <strong class="d-block">Supported formats</strong>
+                                <span class="text-body-secondary small">TAR.GZ and TGZ archives</span>
+                            </div>
+                        </li>
+                        <li class="list-group-item bg-transparent px-0 d-flex gap-3">
+                            <i class="bi bi-diagram-3-fill text-primary" aria-hidden="true"></i>
+                            <div>
+                                <strong class="d-block">Valid module structure</strong>
+                                <span class="text-body-secondary small">The archive must contain a supported module specification.</span>
+                            </div>
+                        </li>
+                        <li class="list-group-item bg-transparent px-0 d-flex gap-3">
+                            <i class="bi bi-shield-check text-primary" aria-hidden="true"></i>
+                            <div>
+                                <strong class="d-block">Trusted source</strong>
+                                <span class="text-body-secondary small">Only install packages from developers you trust.</span>
+                            </div>
+                        </li>
+                    </ul>
+
+                    <div class="alert alert-warning d-flex gap-2 mb-0" role="alert">
+                        <i class="bi bi-exclamation-triangle-fill flex-shrink-0" aria-hidden="true"></i>
+                        <small>Manually uploaded modules cannot receive automatic catalogue updates.</small>
+                    </div>
+                </div>
+            </aside>
+        </div>
     </div>
 
     {% if settings_write_permissions %}
-        <div class="modal fade" id="upload_module" tabindex="-1" aria-labelledby="upload_module_label" aria-hidden="true">
-            <div class="modal-dialog modal-dialog-scrollable">
-                <form class="check-change-js modal-content" action="{% url 'modules:upload' %}" method="post" enctype="multipart/form-data">
+        <div class="modal fade" id="upload_module" tabindex="-1" aria-labelledby="upload_module_label" aria-describedby="upload_module_description" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+                <form class="check-change-js modal-content shadow" action="{% url 'modules:upload' %}" method="post" enctype="multipart/form-data">
                     {% csrf_token %}
 
-                    <div class="modal-header">
-                        <h1 class="modal-title fs-5" id="upload_module_label">Upload module</h1>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <div class="modal-header border-0 px-4 pt-4 pb-2">
+                        <div class="d-flex align-items-center gap-3">
+                            <div class="d-flex align-items-center justify-content-center rounded-circle text-bg-primary avatar avatar-48">
+                                <i class="bi bi-upload fs-5" aria-hidden="true"></i>
+                            </div>
+                            <div>
+                                <h1 class="modal-title fs-5 mb-1" id="upload_module_label">Upload module package</h1>
+                                <p class="text-body-secondary small mb-0" id="upload_module_description">Select a valid archive from your computer.</p>
+                            </div>
+                        </div>
+                        <button type="button" class="btn-close align-self-start" data-bs-dismiss="modal" aria-label="Close"></button>
                     </div>
 
-                    <div class="modal-body mt-3 pt-0">
-                        <label class="form-label">You can only upload a module in TAR.GZ or TGZ format.</label>
-                        <input class="form-control" id="formFile" type="file" name="file" accept=".tar.gz, .tgz">
+                    <div class="modal-body px-4 py-4">
+                        <label class="form-label fw-medium" for="module_package">Module archive</label>
+                        <input class="form-control form-control-lg" id="module_package" type="file" name="file" accept=".tar.gz,.tgz,application/gzip" required>
+                        <div class="form-text">Accepted formats: <code>.tar.gz</code> and <code>.tgz</code>.</div>
+
+                        <div class="alert alert-light border d-flex gap-2 mt-4 mb-0" role="note">
+                            <i class="bi bi-info-circle text-primary flex-shrink-0" aria-hidden="true"></i>
+                            <small>The package will be validated before any module files are installed.</small>
+                        </div>
                     </div>
 
-                    <div class="modal-footer">
+                    <div class="modal-footer px-4 py-3">
+                        <button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Cancel</button>
                         <button class="btn btn-primary btn-secondary" type="submit" name="save" disabled>
-                            Save
+                            <i class="bi bi-upload me-1" aria-hidden="true"></i> Upload and install
                         </button>
                     </div>
                 </form>
             </div>
         </div>
-    {% endif %}
 
-    {% if settings_write_permissions %}
         {% include 'modules/parts/xservices_auth_modal.html' %}
     {% endif %}
 
     {% include 'modules/parts/installing_module.html' %}
 {% endblock %}
-
