@@ -1,10 +1,14 @@
 from django.shortcuts import reverse
+from django.contrib.auth import get_user_model
+from django.db.models import Q
 from django.http import HttpRequest
 from django.utils import timezone
 from django.contrib import messages
 
 from xabber_server_panel.base_modules.config.models import Module
-from xabber_server_panel.base_modules.modules.models import XServicesToken
+from xabber_server_panel.base_modules.modules.models import (
+    PluginReleaseNotification, XServicesToken,
+)
 from xabber_server_panel.utils import check_versions
 from xabber_server_panel.api.api import XabberServicesApi
 
@@ -50,6 +54,111 @@ def get_installed_tracks():
         installed_tracks[module.name] += [module.track]
 
     return installed_tracks
+
+
+def select_module_update(module, available_tracks):
+    """Return the preferred strictly newer release for an installed module."""
+
+    if module.custom or not isinstance(available_tracks, dict):
+        return None
+
+    if module.track == 'paid':
+        preferred_tracks = ('paid',)
+    elif module.track == 'free':
+        preferred_tracks = ('paid', 'free')
+    else:
+        return None
+
+    if not isinstance(module.version, str):
+        return None
+
+    for track in preferred_tracks:
+        release = available_tracks.get(track)
+        if not isinstance(release, dict):
+            continue
+
+        release_version = release.get('release')
+        if not isinstance(release_version, str):
+            continue
+
+        if check_versions(module.version, release_version).get('success'):
+            return release
+
+    return None
+
+
+def get_installed_module_updates(available_modules, installed_modules=None):
+    """Match a plugin catalog against installed modules."""
+
+    if not isinstance(available_modules, dict):
+        return []
+
+    if installed_modules is None:
+        installed_modules = Module.objects.filter(custom=False)
+
+    updates = []
+    for module in installed_modules:
+        release = select_module_update(
+            module,
+            available_modules.get(module.name, {}),
+        )
+        if release:
+            updates.append({
+                'module': module,
+                'release': release,
+            })
+
+    return updates
+
+
+def get_plugin_notification_recipients():
+    """Return active, non-expired XMPP administrators."""
+
+    user_model = get_user_model()
+    return user_model.objects.filter(
+        is_admin=True,
+        status='ACTIVE',
+    ).filter(
+        Q(expires__isnull=True) | Q(expires__gt=timezone.now())
+    )
+
+
+def queue_plugin_update_notifications(updates, recipients=None):
+    """Create missing per-recipient delivery records for selected updates."""
+
+    if recipients is None:
+        recipients = get_plugin_notification_recipients()
+    recipients = list(recipients)
+
+    created_notifications = []
+    for update in updates:
+        if not isinstance(update, dict):
+            continue
+
+        module = update.get('module')
+        release = update.get('release')
+        if module is None or not isinstance(release, dict):
+            continue
+
+        version = release.get('release')
+        track = release.get('track')
+        if not all(isinstance(value, str) and value for value in (
+                module.name, version, track)):
+            continue
+
+        for recipient in recipients:
+            notification, created = (
+                PluginReleaseNotification.objects.get_or_create(
+                    plugin_name=module.name,
+                    version=version,
+                    track=track,
+                    recipient_jid=recipient.full_jid,
+                )
+            )
+            if created:
+                created_notifications.append(notification)
+
+    return created_notifications
 
 
 def get_available_modules(available_modules):
