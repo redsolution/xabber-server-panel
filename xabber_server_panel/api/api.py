@@ -605,6 +605,27 @@ class XabberServicesApi(BaseAPI):
 
         self._call_method('post', url, data)
         return self.response
+
+    def license_signing_key(self):
+        url = (
+            settings.XABBER_SERVICES_LICENSE_SIGNING_KEY_URL
+            or '{}{}'.format(self.base_url, '/api/v1/accounts/license-signing-key/')
+        )
+
+        try:
+            self.raw_response = self.session.get(
+                url,
+                timeout=settings.HTTP_REQUEST_TIMEOUT,
+            )
+        except requests.exceptions.ConnectionError:
+            self._add_error('Connection error.')
+        except requests.exceptions.RequestException as error:
+            self._add_error('Request error: {}'.format(error))
+        self._parse_response()
+        self._create_error_messages()
+        if self.errors or self.raw_response is None:
+            return None
+        return self.raw_response.text
     
     def product_list(self, data={}):
         url = '/api/v1/accounts/products/'

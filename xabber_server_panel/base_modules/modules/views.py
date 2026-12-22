@@ -659,6 +659,9 @@ class ConfirmXabberServices(LoginRequiredMixin, View):
         XServicesToken.objects.all().delete()
         XServicesToken.objects.create(token=license_token, expires=expires_dt, jid=jid)
 
+        from xabber_server_panel.base_modules.modules.premium import sync_premium_entitlements
+        sync_premium_entitlements()
+
         try:
             request.session['access_token'] = access_token
             del request.session['xservises_jid']

@@ -150,6 +150,8 @@ INSTALLED_APPS += ['xabber_server_panel.api']
 
 XABBER_SERVICES_API_URL = ''
 XABBER_SERVICES_UI_URL = ''
+XABBER_SERVICES_LICENSE_ISSUER = 'accounts.xabber.com'
+XABBER_SERVICES_LICENSE_SIGNING_KEY_URL = ''
 PLUGINS_API_URL = ''
 
 # ============ DASHBOARD ============#

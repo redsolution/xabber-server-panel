@@ -192,7 +192,7 @@ def get_modules_config():
     return configs
 
 
-def make_xmpp_config():
+def make_xmpp_config(premium_entitlements=None):
     # Get module configurations from settings
     module_configs = get_modules_config()
 
@@ -266,13 +266,41 @@ def make_xmpp_config():
         for key, value in append_host_config.items():
             active_server_configs = get_active_server_configs(server_configs, key)
             f.write('  "{}":\n'.format(key) + "    modules:\n")
-            f.write(get_default_xmpp_modules_config(active_server_configs))
+            default_modules_config = get_default_xmpp_modules_config(active_server_configs)
+            f.write(add_premium_disco_comments(default_modules_config, premium_entitlements, level=3))
             for key1, val1 in value.items():
                 f.write(get_value(key1, val1, level=3))
             f.write(get_server_modules_config(active_server_configs, level=3))
 
     # Change the permissions
     os.chmod(target_path, desired_permissions)
+
+
+def add_premium_disco_comments(config, premium_entitlements, level):
+    """Append temporary premium data as YAML comments below ``mod_disco``."""
+    if not premium_entitlements:
+        return config
+
+    comments = []
+    shift = '  ' * level
+    for entitlement in premium_entitlements:
+        comments.extend([
+            '{}# premium plugin: {}'.format(shift, entitlement['uri']),
+            '{}# premium plugin jwt: {}'.format(shift, entitlement['jwt']),
+        ])
+
+    lines = config.splitlines()
+    result = []
+    inserted = False
+    for line in lines:
+        result.append(line)
+        if line.strip().startswith('mod_disco:'):
+            result.extend(comments)
+            inserted = True
+
+    if not inserted:
+        return config
+    return '\n'.join(result) + '\n'
 
 
 def get_default_xmpp_modules_config(server_configs):
