@@ -267,6 +267,11 @@ def make_xmpp_config(premium_entitlements=None):
             active_server_configs = get_active_server_configs(server_configs, key)
             f.write('  "{}":\n'.format(key) + "    modules:\n")
             default_modules_config = get_default_xmpp_modules_config(active_server_configs)
+            default_modules_config = add_disco_server_info(
+                default_modules_config,
+                get_disco_server_info(key),
+                level=3,
+            )
             f.write(add_premium_disco_comments(default_modules_config, premium_entitlements, level=3))
             for key1, val1 in value.items():
                 f.write(get_value(key1, val1, level=3))
@@ -483,6 +488,66 @@ def get_mod_disco_urls_items():
             else:
                 _add_config_items(obj.host, obj.get_items())
     return configs
+
+
+def get_disco_server_info(host):
+    """Return supported ``mod_disco.server_info`` entries for one vhost.
+
+    ``DiscoUrls`` stores the short URL keys used by Panel modules.  The XMPP
+    configuration exposes them through the server-info URI namespace instead
+    of the legacy ``mod_disco_urls`` module.
+    """
+    items = get_mod_disco_urls_items().get(host, {})
+    server_info = []
+    for key, url in sorted(items.items()):
+        if not isinstance(key, str) or not key:
+            continue
+        if not isinstance(url, str) or not url:
+            continue
+        server_info.append({
+            'modules': ['mod_disco'],
+            'name': 'urn:xabber:http:url:{}'.format(key),
+            'urls': [url],
+        })
+    return server_info
+
+
+def add_disco_server_info(config, server_info, level):
+    """Replace the default ``mod_disco: {}`` with server-info YAML.
+
+    The default module template owns the single ``mod_disco`` declaration.
+    Replacing that declaration avoids emitting duplicate YAML keys when URL
+    entries are present.
+    """
+    if not server_info:
+        return config
+
+    import yaml
+
+    disco_config = yaml.safe_dump(
+        {'mod_disco': {'server_info': server_info}},
+        allow_unicode=True,
+        default_flow_style=False,
+        sort_keys=False,
+    ).rstrip()
+    shift = '  ' * level
+    rendered = '\n'.join(
+        '{}{}'.format(shift, line) if line else line
+        for line in disco_config.splitlines()
+    )
+
+    result = []
+    replaced = False
+    for line in config.splitlines():
+        if not replaced and line.strip() == 'mod_disco: {}':
+            result.append(rendered)
+            replaced = True
+        else:
+            result.append(line)
+
+    if not replaced:
+        return config
+    return '\n'.join(result) + '\n'
 
 
 # Combine the desired permissions for config

@@ -64,6 +64,8 @@ def validate_premium_entitlements(license_key, public_key):
                 continue
             try:
                 plugin_uri = normalize_plugin_uri(plugin.get('pluginId'))
+                if plugin.get('alg') != 'RS256':
+                    raise PremiumEntitlementError('Unexpected plugin JWT algorithm.')
                 token = plugin.get('jwt')
                 if not isinstance(token, str) or not token:
                     raise PremiumEntitlementError('Missing plugin JWT.')
@@ -71,9 +73,10 @@ def validate_premium_entitlements(license_key, public_key):
                     token,
                     public_key,
                     algorithms=['RS256'],
-                    options={'require': ['pluginId', 'exp']},
+                    issuer=settings.XABBER_SERVICES_LICENSE_ISSUER,
+                    options={'require': ['iss', 'iat', 'exp', 'pluginid']},
                 )
-                if normalize_plugin_uri(nested_payload.get('pluginId')) != plugin_uri:
+                if normalize_plugin_uri(nested_payload.get('pluginid')) != plugin_uri:
                     raise PremiumEntitlementError('Plugin JWT does not match entitlement.')
             except (PremiumEntitlementError, jwt.PyJWTError):
                 continue

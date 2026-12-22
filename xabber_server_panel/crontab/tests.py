@@ -39,3 +39,24 @@ class SyncPluginsVersionsCronJobTests(TestCase):
             CronJob.objects.filter(type='built_in_job', active=False).exists()
         )
         send.assert_called_once()
+
+
+class SyncPremiumEntitlementsCronJobTests(TestCase):
+
+    def test_built_in_job_is_created_disabled(self):
+        job = CronJob.objects.get(
+            command='sync_premium_entitlements',
+            type='built_in_job',
+        )
+
+        self.assertFalse(job.active)
+        self.assertEqual(job.schedule, '0 */6 * * *')
+        self.assertEqual(
+            job.get_job(),
+            (
+                '0 */6 * * *',
+                'django.core.management.call_command',
+                ['sync_premium_entitlements'],
+                {},
+            ),
+        )

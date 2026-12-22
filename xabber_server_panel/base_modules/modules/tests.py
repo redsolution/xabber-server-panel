@@ -37,7 +37,12 @@ class PremiumEntitlementTests(SimpleTestCase):
     @override_settings(XABBER_SERVICES_LICENSE_ISSUER='accounts.xabber.com')
     def test_validates_short_plugin_id_and_nested_token(self):
         nested = jwt.encode(
-            {'pluginId': 'example_plugin', 'exp': self.exp},
+            {
+                'iss': 'accounts.xabber.com',
+                'iat': self.exp - 3600,
+                'exp': self.exp,
+                'pluginid': 'example_plugin',
+            },
             self.private_key,
             algorithm='RS256',
         )
@@ -51,6 +56,7 @@ class PremiumEntitlementTests(SimpleTestCase):
                     'plugins': [{
                         'pluginId': 'example_plugin',
                         'expires': self.exp,
+                        'alg': 'RS256',
                         'jwt': nested,
                     }],
                 }],
@@ -71,7 +77,12 @@ class PremiumEntitlementTests(SimpleTestCase):
     @override_settings(XABBER_SERVICES_LICENSE_ISSUER='accounts.xabber.com')
     def test_drops_nested_token_with_mismatched_plugin_id(self):
         nested = jwt.encode(
-            {'pluginId': 'another_plugin', 'exp': self.exp},
+            {
+                'iss': 'accounts.xabber.com',
+                'iat': self.exp - 3600,
+                'exp': self.exp,
+                'pluginid': 'another_plugin',
+            },
             self.private_key,
             algorithm='RS256',
         )
@@ -85,6 +96,7 @@ class PremiumEntitlementTests(SimpleTestCase):
                     'plugins': [{
                         'pluginId': 'example_plugin',
                         'expires': self.exp,
+                        'alg': 'RS256',
                         'jwt': nested,
                     }],
                 }],
