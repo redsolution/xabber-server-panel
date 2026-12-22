@@ -1,13 +1,16 @@
 from datetime import datetime, timedelta, timezone as datetime_timezone
 
 import jwt
+import yaml
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from django.db import IntegrityError, transaction
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
-from xabber_server_panel.base_modules.config.utils import add_premium_disco_comments
+from xabber_server_panel.base_modules.config.utils import (
+    add_disco_server_info, build_disco_server_info,
+)
 from xabber_server_panel.base_modules.config.models import Module
 from xabber_server_panel.base_modules.modules.premium import validate_premium_entitlements
 from xabber_server_panel.base_modules.modules.models import (
@@ -107,17 +110,22 @@ class PremiumEntitlementTests(SimpleTestCase):
 
         self.assertEqual(validate_premium_entitlements(outer, self.public_key), [])
 
-    def test_renders_only_yaml_comments_below_mod_disco(self):
+    def test_renders_entitlement_as_disco_server_info(self):
         config = '      mod_disco: {}\n      mod_ping: {}\n'
-        result = add_premium_disco_comments(config, [{
+        result = add_disco_server_info(config, build_disco_server_info({}, [{
             'uri': 'urn:xabber:plugins:example_plugin',
             'jwt': 'header.payload.signature',
             'expires': self.exp,
-        }], level=3)
+        }]), level=3)
 
-        self.assertIn('      # premium plugin: urn:xabber:plugins:example_plugin\n', result)
-        self.assertIn('      # premium plugin jwt: header.payload.signature\n', result)
-        self.assertNotIn('plugin_entitlements:', result)
+        self.assertEqual(
+            yaml.safe_load(result)['mod_disco']['server_info'],
+            [{
+                'modules': ['mod_disco'],
+                'name': 'urn:xabber:plugins:example_plugin',
+                'urls': ['header.payload.signature'],
+            }],
+        )
 class PluginReleaseNotificationTests(TestCase):
 
     def test_new_notification_is_pending_and_has_no_attempts(self):

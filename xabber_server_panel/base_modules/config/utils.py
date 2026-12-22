@@ -207,6 +207,7 @@ def make_xmpp_config(premium_entitlements=None):
     host_config = {host.name: {} for host in hosts}
     append_host_config = copy.deepcopy(host_config)
     server_configs = ModuleServerConfig.objects.select_related('module').all().order_by('module__name', 'name')
+    disco_url_items = get_mod_disco_urls_items()
 
     # Loop through module configurations
     for module_config in module_configs:
@@ -269,43 +270,19 @@ def make_xmpp_config(premium_entitlements=None):
             default_modules_config = get_default_xmpp_modules_config(active_server_configs)
             default_modules_config = add_disco_server_info(
                 default_modules_config,
-                get_disco_server_info(key),
+                build_disco_server_info(
+                    disco_url_items.get(key, {}),
+                    premium_entitlements,
+                ),
                 level=3,
             )
-            f.write(add_premium_disco_comments(default_modules_config, premium_entitlements, level=3))
+            f.write(default_modules_config)
             for key1, val1 in value.items():
                 f.write(get_value(key1, val1, level=3))
             f.write(get_server_modules_config(active_server_configs, level=3))
 
     # Change the permissions
     os.chmod(target_path, desired_permissions)
-
-
-def add_premium_disco_comments(config, premium_entitlements, level):
-    """Append temporary premium data as YAML comments below ``mod_disco``."""
-    if not premium_entitlements:
-        return config
-
-    comments = []
-    shift = '  ' * level
-    for entitlement in premium_entitlements:
-        comments.extend([
-            '{}# premium plugin: {}'.format(shift, entitlement['uri']),
-            '{}# premium plugin jwt: {}'.format(shift, entitlement['jwt']),
-        ])
-
-    lines = config.splitlines()
-    result = []
-    inserted = False
-    for line in lines:
-        result.append(line)
-        if line.strip().startswith('mod_disco:'):
-            result.extend(comments)
-            inserted = True
-
-    if not inserted:
-        return config
-    return '\n'.join(result) + '\n'
 
 
 def get_default_xmpp_modules_config(server_configs):
@@ -490,26 +467,54 @@ def get_mod_disco_urls_items():
     return configs
 
 
-def get_disco_server_info(host):
-    """Return supported ``mod_disco.server_info`` entries for one vhost.
+def build_disco_server_info(url_items, premium_entitlements=None):
+    """Build supported ``mod_disco.server_info`` entries without API calls.
 
-    ``DiscoUrls`` stores the short URL keys used by Panel modules.  The XMPP
-    configuration exposes them through the server-info URI namespace instead
-    of the legacy ``mod_disco_urls`` module.
+    ``DiscoUrls`` provides persistent module HTTP URLs. Premium entitlements
+    are already verified, in-memory values supplied by the license-key sync.
     """
-    items = get_mod_disco_urls_items().get(host, {})
     server_info = []
-    for key, url in sorted(items.items()):
+    names = set()
+    for key, url in sorted(url_items.items()):
         if not isinstance(key, str) or not key:
             continue
         if not isinstance(url, str) or not url:
             continue
+        name = 'urn:xabber:http:url:{}'.format(key)
         server_info.append({
             'modules': ['mod_disco'],
-            'name': 'urn:xabber:http:url:{}'.format(key),
+            'name': name,
             'urls': [url],
         })
+        names.add(name)
+
+    valid_entitlements = (
+        value for value in (premium_entitlements or [])
+        if isinstance(value, dict)
+    )
+    for entitlement in sorted(valid_entitlements, key=lambda value: value.get('uri', '')):
+        name = entitlement.get('uri')
+        token = entitlement.get('jwt')
+        if not isinstance(name, str) or not name or name in names:
+            continue
+        if not isinstance(token, str) or not token:
+            continue
+        server_info.append({
+            'modules': ['mod_disco'],
+            'name': name,
+            'urls': [token],
+        })
+        names.add(name)
+
     return server_info
+
+
+def get_disco_server_info(host, premium_entitlements=None):
+    """Return server-info entries for one vhost from stored and supplied data."""
+    return build_disco_server_info(
+        get_mod_disco_urls_items().get(host, {}),
+        premium_entitlements,
+    )
 
 
 def add_disco_server_info(config, server_info, level):

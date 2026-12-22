@@ -93,7 +93,7 @@ def validate_premium_entitlements(license_key, public_key):
 
 
 def sync_premium_entitlements():
-    """Fetch, verify, and apply current premium comments; fail closed."""
+    """Fetch, verify, and apply current premium server-info entries."""
     entitlements = []
     token = XServicesToken.objects.filter(expires__gt=timezone.now()).first()
 
