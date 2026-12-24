@@ -615,7 +615,7 @@ class XabberServicesApi(BaseAPI):
     def license_signing_key(self):
         url = (
             settings.XABBER_SERVICES_LICENSE_SIGNING_KEY_URL
-            or '{}{}'.format(self.base_url, '/api/v1/accounts/license-signing-key/')
+            or '{}{}'.format(self.base_url, '/api/v1/license-signing-key/')
         )
 
         try:

@@ -180,6 +180,8 @@ class Module(models.Model):
         blank=True,
         null=True
     )
+    jwt = models.TextField(blank=True, null=True)
+    expires = models.DateTimeField(blank=True, null=True)
 
     def __str__(self):
         return self.name

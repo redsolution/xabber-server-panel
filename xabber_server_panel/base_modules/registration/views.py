@@ -78,8 +78,8 @@ class RegistrationList(ServerStartedMixin, LoginRequiredMixin, TemplateView):
             url = RegistrationUrl.objects.filter(host=self.host.name).first()
             self.context['registration_url'] = url
 
-            make_xmpp_config()
-            self.api.reload_config()
+            if make_xmpp_config():
+                self.api.reload_config()
 
             if self.status == 'link' and not self.keys:
                 return HttpResponseRedirect(
@@ -183,8 +183,8 @@ class RegistrationCreate(ServerStartedMixin, LoginRequiredMixin, TemplateView):
                 }
             )
 
-            make_xmpp_config()
-            api.reload_config()
+            if make_xmpp_config():
+                api.reload_config()
 
             # check api errors
             if not response.get('errors'):
@@ -265,8 +265,8 @@ class RegistrationChange(ServerStartedMixin, LoginRequiredMixin, TemplateView):
                 key
             )
 
-            make_xmpp_config()
-            api.reload_config()
+            if make_xmpp_config():
+                api.reload_config()
 
             if not response.get('errors'):
                 messages.success(request, 'Registration key changed successfully.')

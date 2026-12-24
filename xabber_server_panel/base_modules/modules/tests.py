@@ -1,20 +1,24 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone as datetime_timezone
 
 import jwt
 import yaml
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
 from xabber_server_panel.base_modules.config.utils import (
-    add_disco_server_info, build_disco_server_info,
+    add_disco_server_info, build_disco_server_info, make_xmpp_config,
 )
-from xabber_server_panel.base_modules.config.models import Module
-from xabber_server_panel.base_modules.modules.premium import validate_premium_entitlements
+from xabber_server_panel.base_modules.config.models import DiscoUrls, Module, VirtualHost
+from xabber_server_panel.base_modules.modules.premium import sync_premium_entitlements, validate_premium_entitlements
 from xabber_server_panel.base_modules.modules.models import (
-    PluginReleaseNotification,
+    PluginReleaseNotification, XServicesToken,
 )
 from xabber_server_panel.base_modules.modules.utils import (
     get_installed_module_updates, queue_plugin_update_notifications,
@@ -23,7 +27,7 @@ from xabber_server_panel.base_modules.modules.utils import (
 from xabber_server_panel.base_modules.users.models import User
 
 
-class PremiumEntitlementTests(SimpleTestCase):
+class PremiumEntitlementTests(TestCase):
     def setUp(self):
         private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         self.private_key = private_key.private_bytes(
@@ -126,6 +130,173 @@ class PremiumEntitlementTests(SimpleTestCase):
                 'urls': ['header.payload.signature'],
             }],
         )
+
+
+    def setup_sync(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.config = Path(directory.name) / 'modules.yml'
+        self.enterContext(override_settings(
+            XMPP_SERVER_CONFIG_PATH=directory.name,
+            XMPP_SERVER_MODULES_CONFIG_FILE=self.config.name,
+        ))
+        VirtualHost.objects.create(name='one.example')
+        VirtualHost.objects.create(name='two.example')
+        XServicesToken.objects.create(
+            token='services-token', jid='owner@example.com',
+            expires=timezone.now() + timedelta(days=1),
+        )
+        self.module = Module.objects.create(name='gallery', version='1')
+        premium = 'xabber_server_panel.base_modules.modules.premium.'
+        self.api = self.enterContext(patch(premium + 'XabberServicesApi')).return_value
+        self.api.errors = []
+        self.api.license_signing_key.return_value = self.public_key
+        self.reload = self.enterContext(patch(premium + 'EjabberdAPI')).return_value.reload_config
+
+    def plugin(self, name='gallery', issued=None, signed_name=None):
+        token = jwt.encode({
+            'iss': settings.XABBER_SERVICES_LICENSE_ISSUER,
+            'iat': issued or self.exp - 3600,
+            'exp': self.exp,
+            'pluginid': signed_name or name,
+        }, self.private_key, algorithm='RS256')
+        return {'pluginId': name, 'expires': self.exp, 'alg': 'RS256', 'jwt': token}
+
+    def sync(self, *plugins):
+        payload = {
+            'iss': settings.XABBER_SERVICES_LICENSE_ISSUER,
+            'exp': self.exp + 3600,
+            'type': 'license_key',
+        }
+        if plugins:
+            payload['serverEntitlements'] = [{'premium': True, 'plugins': plugins}]
+        self.api.license_key.return_value = {
+            'license_key': jwt.encode(payload, self.private_key, algorithm='RS256'),
+        }
+        result = sync_premium_entitlements()
+        self.module.refresh_from_db()
+        return result
+
+    def test_only_installed_plugins_survive_local_rebuilds(self):
+        self.setup_sync()
+        entry = self.plugin()
+        self.assertEqual(len(self.sync(entry, self.plugin('missing'))), 1)
+        self.assertFalse(Module.objects.filter(name='missing').exists())
+        self.assertEqual(self.module.jwt, entry['jwt'])
+        self.assertEqual(self.module.expires.timestamp(), self.exp)
+        DiscoUrls.objects.create(module_name='gallery', host='global',
+                                 items='{"gallery": "https://gallery.example/"}')
+        self.assertTrue(make_xmpp_config())
+        self.api.license_key.assert_called_once()
+        data = yaml.safe_load(self.config.read_text())
+        for host in ('one.example', 'two.example'):
+            entries = data['append_host_config'][host]['modules']['mod_disco']['server_info']
+            self.assertEqual([item['urls'] for item in entries],
+                             [['https://gallery.example/'], [entry['jwt']]])
+        self.module.delete()
+        self.assertTrue(make_xmpp_config())
+        self.assertNotIn(entry['jwt'], self.config.read_text())
+
+    def test_reuses_token_and_updates_only_when_needed(self):
+        self.setup_sync()
+        original = self.plugin()
+        self.sync(original)
+        self.reload.assert_called_once()
+        self.reload.reset_mock()
+        before = self.config.stat().st_mtime_ns
+        fresh = self.plugin(issued=self.exp - 3610)
+        self.sync(fresh)
+        self.assertEqual(self.module.jwt, original['jwt'])
+        self.assertEqual(self.config.stat().st_mtime_ns, before)
+        self.reload.assert_not_called()
+        Module.objects.filter(pk=self.module.pk).update(jwt='broken')
+        self.sync(fresh)
+        self.assertEqual(self.module.jwt, fresh['jwt'])
+        self.reload.assert_called_once()
+        self.exp += 7200
+        renewed = self.plugin(issued=self.exp - 10800)
+        self.sync(renewed)
+        self.assertEqual(self.module.jwt, renewed['jwt'])
+        self.assertEqual(self.reload.call_count, 2)
+
+    def test_expiry_before_cron_and_revocation(self):
+        self.setup_sync()
+        self.sync(self.plugin())
+        with patch('django.utils.timezone.now', return_value=self.module.expires):
+            self.assertTrue(make_xmpp_config())
+        self.assertNotIn('urn:xabber:plugins:', self.config.read_text())
+        self.reload.reset_mock()
+        self.sync()
+        self.assertIsNone(self.module.jwt)
+        self.assertIsNone(self.module.expires)
+        self.reload.assert_not_called()
+        self.sync(self.plugin())
+        self.sync()
+        self.assertIsNone(self.module.jwt)
+        self.assertNotIn('urn:xabber:plugins:', self.config.read_text())
+        self.assertEqual(self.reload.call_count, 2)
+
+    def test_signed_id_must_match_module_and_expiry(self):
+        self.setup_sync()
+        uri = 'urn:xabber:plugins:gallery'
+        entry = self.plugin()
+        entry['pluginId'] = uri
+        self.sync(entry)
+        self.assertEqual(self.module.jwt, entry['jwt'])
+        self.sync(self.plugin(signed_name=uri))
+        self.assertIsNone(self.module.jwt)
+        entry['expires'] += 1
+        self.sync(entry)
+        self.assertIsNone(self.module.jwt)
+
+    def test_rotated_key_and_expired_fresh_right(self):
+        self.setup_sync()
+        self.sync(self.plugin())
+        old = self.module.jwt
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        self.private_key = key
+        self.api.license_signing_key.return_value = key.public_key()
+        replacement = self.plugin()
+        self.sync(replacement)
+        self.assertNotEqual(old, self.module.jwt)
+        self.assertEqual(self.module.jwt, replacement['jwt'])
+        self.exp -= 3610
+        self.sync(self.plugin())
+        self.assertIsNone(self.module.jwt)
+        self.assertIsNone(self.module.expires)
+        self.assertNotIn('urn:xabber:plugins:', self.config.read_text())
+
+    def test_preserves_template_entries_and_options(self):
+        config = """      mod_disco:
+        name: Discovery
+        server_info:
+          - name: abuse-addresses
+            urls: [xmpp:abuse@example.com]
+      mod_ping: {}
+"""
+        entries = build_disco_server_info({'gallery': 'https://gallery.example/'})
+        result = yaml.safe_load(add_disco_server_info(config, entries, level=3))
+        self.assertEqual(result['mod_disco']['name'], 'Discovery')
+        self.assertEqual(result['mod_disco']['server_info'][0]['name'], 'abuse-addresses')
+        self.assertEqual(result['mod_disco']['server_info'][1:], entries)
+        self.assertEqual(result['mod_ping'], {})
+
+    def test_outage_and_invalid_config(self):
+        self.setup_sync()
+        self.sync(self.plugin())
+        self.api.errors = ['unavailable']
+        self.sync()
+        self.assertIsNone(self.module.jwt)
+        self.assertIsNone(self.module.expires)
+        self.assertNotIn('urn:xabber:plugins:', self.config.read_text())
+        before = self.config.read_text()
+        with patch('xabber_server_panel.base_modules.config.utils.get_default_xmpp_modules_config',
+                   return_value='      broken: ['):
+            with self.assertRaises(yaml.YAMLError):
+                make_xmpp_config()
+        self.assertEqual(self.config.read_text(), before)
+
+
 class PluginReleaseNotificationTests(TestCase):
 
     def test_new_notification_is_pending_and_has_no_attempts(self):

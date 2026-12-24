@@ -14,7 +14,7 @@ from xabber_server_panel.base_modules.config.models import Module, DiscoUrls, Ad
 from xabber_server_panel.base_modules.config.utils import make_xmpp_config
 from xabber_server_panel.utils import update_app_list, reload_server
 from xabber_server_panel.base_modules.users.decorators import permission_admin
-from xabber_server_panel.api.api import PluginsApi, XabberServicesApi
+from xabber_server_panel.api.api import EjabberdAPI, PluginsApi, XabberServicesApi
 from xabber_server_panel.base_modules.modules.utils import request_license_key
 
 from .module_installer import ModuleInstaller
@@ -405,8 +405,8 @@ class DeleteModule(LoginRequiredMixin, TemplateView):
         update_app_list(settings.INSTALLED_APPS)
 
         management.call_command('update_permissions')
-        make_xmpp_config()
-
+        if make_xmpp_config():
+            EjabberdAPI(self.request).reload_config()
         reload_server()
 
     def delete_db_only_module(self, module):
@@ -417,8 +417,8 @@ class DeleteModule(LoginRequiredMixin, TemplateView):
         DiscoUrls.objects.filter(module_name=module).delete()
 
         management.call_command('update_permissions')
-        make_xmpp_config()
-
+        if make_xmpp_config():
+            EjabberdAPI(self.request).reload_config()
         reload_server()
 
     def delete_module_objects(self, module_name, delete_server_files=True):

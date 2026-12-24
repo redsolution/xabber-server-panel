@@ -1,3 +1,8 @@
+from io import StringIO
+from pathlib import Path
+
+import yaml
+from django.utils import timezone
 from django.template.loader import render_to_string
 from django.conf import settings
 from django.apps import apps
@@ -192,7 +197,19 @@ def get_modules_config():
     return configs
 
 
-def make_xmpp_config(premium_entitlements=None):
+def get_premium_entitlements():
+    modules = Module.objects.filter(
+        custom=False, expires__gt=timezone.now(), jwt__isnull=False,
+    ).exclude(jwt='').order_by('name')
+    return [
+        {'uri': 'urn:xabber:plugins:' + name, 'jwt': token}
+        for name, token in modules.values_list('name', 'jwt')
+    ]
+
+
+def make_xmpp_config():
+    """Render from local state and return whether the deployed YAML changed."""
+    premium_entitlements = get_premium_entitlements()
     # Get module configurations from settings
     module_configs = get_modules_config()
 
@@ -241,13 +258,7 @@ def make_xmpp_config(premium_entitlements=None):
             print(e)
             pass
 
-    # Write the configurations to the Ejabberd configuration file
-    if os.path.islink(config_path):
-        target_path = os.readlink(config_path)
-    else:
-        target_path = config_path
-
-    with open(target_path, "w") as f:
+    with StringIO() as f:
         # Write global options to the file
         for key, value in global_options.items():
             f.write(get_value(key, value, level=0))
@@ -281,8 +292,16 @@ def make_xmpp_config(premium_entitlements=None):
                 f.write(get_value(key1, val1, level=3))
             f.write(get_server_modules_config(active_server_configs, level=3))
 
-    # Change the permissions
-    os.chmod(target_path, desired_permissions)
+        content = f.getvalue()
+
+    target = Path(config_path)
+    if target.exists() and target.read_text() == content:
+        return False
+
+    yaml.safe_load(content)
+    target.write_text(content)
+    target.chmod(desired_permissions)
+    return True
 
 
 def get_default_xmpp_modules_config(server_configs):
@@ -468,11 +487,7 @@ def get_mod_disco_urls_items():
 
 
 def build_disco_server_info(url_items, premium_entitlements=None):
-    """Build supported ``mod_disco.server_info`` entries without API calls.
-
-    ``DiscoUrls`` provides persistent module HTTP URLs. Premium entitlements
-    are already verified, in-memory values supplied by the license-key sync.
-    """
+    """Merge HTTP URLs and verified plugin tokens for one vhost."""
     server_info = []
     names = set()
     for key, url in sorted(url_items.items()):
@@ -509,50 +524,39 @@ def build_disco_server_info(url_items, premium_entitlements=None):
     return server_info
 
 
-def get_disco_server_info(host, premium_entitlements=None):
-    """Return server-info entries for one vhost from stored and supplied data."""
+def get_disco_server_info(host):
     return build_disco_server_info(
         get_mod_disco_urls_items().get(host, {}),
-        premium_entitlements,
+        get_premium_entitlements(),
     )
 
 
 def add_disco_server_info(config, server_info, level):
-    """Replace the default ``mod_disco: {}`` with server-info YAML.
-
-    The default module template owns the single ``mod_disco`` declaration.
-    Replacing that declaration avoids emitting duplicate YAML keys when URL
-    entries are present.
-    """
+    """Merge generated records into the template's mod_disco declaration."""
     if not server_info:
         return config
 
-    import yaml
+    lines = config.splitlines()
+    shift = '  ' * level
+    for start, line in enumerate(lines):
+        if line.startswith(shift + 'mod_disco:'):
+            break
+    else:
+        return config
 
+    end = start + 1
+    while end < len(lines) and lines[end].startswith(shift + ' '):
+        end += 1
+    options = yaml.safe_load('\n'.join(lines[start:end]))['mod_disco'] or {}
+    options.setdefault('server_info', []).extend(server_info)
     disco_config = yaml.safe_dump(
-        {'mod_disco': {'server_info': server_info}},
+        {'mod_disco': options},
         allow_unicode=True,
         default_flow_style=False,
         sort_keys=False,
     ).rstrip()
-    shift = '  ' * level
-    rendered = '\n'.join(
-        '{}{}'.format(shift, line) if line else line
-        for line in disco_config.splitlines()
-    )
-
-    result = []
-    replaced = False
-    for line in config.splitlines():
-        if not replaced and line.strip() == 'mod_disco: {}':
-            result.append(rendered)
-            replaced = True
-        else:
-            result.append(line)
-
-    if not replaced:
-        return config
-    return '\n'.join(result) + '\n'
+    lines[start:end] = [shift + line for line in disco_config.splitlines()]
+    return '\n'.join(lines) + '\n'
 
 
 # Combine the desired permissions for config

@@ -7,8 +7,10 @@ from django.db.migrations.recorder import MigrationRecorder
 from importlib import import_module
 
 from xabber_server_panel.utils import update_app_list, reload_server
+from xabber_server_panel.api.api import EjabberdAPI
 from xabber_server_panel.base_modules.config.models import Module, RootPage
 from xabber_server_panel.base_modules.modules.models import ModuleServerConfig
+from xabber_server_panel.base_modules.modules.premium import sync_premium_entitlements
 from xabber_server_panel.utils import check_versions
 from xabber_server_panel.base_modules.config.utils import make_xmpp_config
 
@@ -387,6 +389,7 @@ class ModuleInstaller:
                 'created': self.created,
                 'description': self.description,
                 'refresh_token': self.refresh_token,
+                **({'jwt': None, 'expires': None} if self.custom else {}),
             }
         )
         self._update_server_configs(module, server_path)
@@ -399,9 +402,12 @@ class ModuleInstaller:
         # Delete temporary dir
         shutil.rmtree(self.temp_extract_dir)
 
-        make_xmpp_config()
         get_app_template_dirs.cache_clear()
-
+        if self.custom:
+            if make_xmpp_config():
+                EjabberdAPI().reload_config()
+        else:
+            sync_premium_entitlements()
         reload_server()
 
     def _update_server_configs(self, module, server_path):
