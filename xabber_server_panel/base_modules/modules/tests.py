@@ -13,7 +13,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
 from xabber_server_panel.base_modules.config.utils import (
-    add_disco_server_info, build_disco_server_info, make_xmpp_config,
+    add_disco_server_info, build_disco_server_info, make_xmpp_config, set_premium_discovery,
 )
 from xabber_server_panel.base_modules.config.models import DiscoUrls, Module, VirtualHost
 from xabber_server_panel.base_modules.modules.premium import sync_premium_entitlements, validate_premium_entitlements
@@ -214,6 +214,48 @@ class PremiumEntitlementTests(TestCase):
         self.module.delete()
         self.assertTrue(make_xmpp_config())
         self.assertNotIn(entry['jwt'], self.config.read_text())
+
+    def test_opt_out_survives_cron_and_leaves_other_packages_and_urls_visible(self):
+        self.setup_sync()
+        Module.objects.create(name='other_package', version='1', track='paid', refresh_token='seat')
+        DiscoUrls.objects.create(module_name='gallery', host='global',
+                                 items='{"gallery": "https://gallery.example/"}')
+        package = self.plugin()
+        other = self.plugin('other_package')
+        self.sync(package, other)
+        self.assertIn(package['jwt'], self.config.read_text())
+        self.reload.reset_mock()
+
+        set_premium_discovery('xabber_server', False)
+        self.assertTrue(make_xmpp_config())
+        self.assertFalse(make_xmpp_config())
+        self.sync(self.plugin(issued=self.exp - 3610), other)
+        self.reload.assert_not_called()
+        self.assertEqual(self.module.jwt, package['jwt'])
+        self.assertEqual(self.module.refresh_token, 'seat')
+        self.assertEqual(self.module.expires.timestamp(), self.exp)
+        yaml_text = self.config.read_text()
+        self.assertNotIn(package['jwt'], yaml_text)
+        self.assertEqual(yaml_text.count(other['jwt']), 2)
+        self.assertEqual(yaml_text.count('https://gallery.example/'), 2)
+
+        set_premium_discovery('xabber_server', True)
+        self.assertTrue(make_xmpp_config())
+        self.assertEqual(self.config.read_text().count(package['jwt']), 2)
+
+    def test_hidden_package_still_renews_and_expires(self):
+        self.setup_sync()
+        set_premium_discovery('xabber_server', False)
+        self.sync(self.plugin())
+        self.exp += 7200
+        fresh = self.plugin(issued=self.exp - 10800)
+        self.sync(fresh)
+        self.assertEqual(self.module.jwt, fresh['jwt'])
+        self.assertNotIn('urn:xabber:plugins:', self.config.read_text())
+        self.sync()
+        self.assertIsNone(self.module.jwt)
+        set_premium_discovery('xabber_server', True)
+        self.assertFalse(make_xmpp_config())
 
     def test_reuses_token_and_updates_only_when_needed(self):
         self.setup_sync()

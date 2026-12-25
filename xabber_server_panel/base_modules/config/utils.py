@@ -7,10 +7,11 @@ from django.template.loader import render_to_string
 from django.conf import settings
 from django.apps import apps
 from django.urls import reverse, resolve, NoReverseMatch
-from django.db.models import Q
+from django.db.models import Q, Value
+from django.db.models.functions import Concat
 import stat
 
-from xabber_server_panel.base_modules.config.models import VirtualHost, Module
+from xabber_server_panel.base_modules.config.models import AddSettings, VirtualHost, Module
 from xabber_server_panel.utils import is_ejabberd_started
 from xabber_server_panel.base_modules.config.models import BaseXmppModule, BaseXmppOption, check_vhost, DiscoUrls, ModuleSettings
 from xabber_server_panel.base_modules.modules.models import ModuleServerConfig
@@ -197,11 +198,33 @@ def get_modules_config():
     return configs
 
 
+PREMIUM_DISCOVERY_KEY = '.publish_premium'
+
+
+def disabled_premium_modules():
+    """Only explicit opt-outs suppress publication, including during local rebuilds."""
+    return AddSettings.objects.filter(
+        key=Concat('module_name', Value(PREMIUM_DISCOVERY_KEY)), value='false',
+    ).values_list('module_name', flat=True)
+
+
+def set_premium_discovery(module_name, enabled):
+    key = module_name + PREMIUM_DISCOVERY_KEY
+    if enabled:
+        AddSettings.objects.filter(module_name=module_name, key=key).delete()
+    else:
+        AddSettings.objects.update_or_create(
+            module_name=module_name, key=key, defaults={'value': 'false'},
+        )
+
+
 def get_premium_entitlements():
     modules = Module.objects.filter(
         custom=False, track='paid', refresh_token__isnull=False,
         expires__gt=timezone.now(), jwt__isnull=False,
-    ).exclude(refresh_token='').exclude(jwt='').order_by('name')
+    ).exclude(refresh_token='').exclude(jwt='').exclude(
+        name__in=disabled_premium_modules(),
+    ).order_by('name')
     return [
         {'uri': 'urn:xabber:plugins:' + name, 'jwt': token}
         for name, token in modules.values_list('name', 'jwt')
