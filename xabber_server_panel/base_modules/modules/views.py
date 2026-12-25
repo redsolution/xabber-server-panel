@@ -210,6 +210,8 @@ class DownloadModuleBase(LoginRequiredMixin, View, ABC):
         super().__init__(*args, **kwargs)
         self.plugins_api = None
         self.refresh_token = ''
+        self.pending = False
+        self.expected_name = None
     
     def _download_module(self, release_id, created, description):
         if self.plugins_api:
@@ -221,9 +223,12 @@ class DownloadModuleBase(LoginRequiredMixin, View, ABC):
                         track=self.track,
                         created=created,
                         description=description,
-                        refresh_token=self.refresh_token
+                        refresh_token=self.refresh_token,
+                        expected_name=self.expected_name,
+                        confirm_installation=self._confirm_installation if self.pending else None,
                     )
                     module_installer.handle_install()
+                    self.pending = False
                     messages.success(self.request, 'Module installed successfully.')
                 elif self.plugins_api.raw_response.status_code == 403:
                     raise Exception('You have no access to this plugin.')
@@ -234,6 +239,9 @@ class DownloadModuleBase(LoginRequiredMixin, View, ABC):
                 else:
                     raise Exception('Service is not available.')
             except Exception as e:
+                if self.pending and self.refresh_token:
+                    self.plugins_api.fetch_token(self.refresh_token)
+                    self.plugins_api.delete_refresh_token()
                 messages.error(self.request, str(e))
         else:
             messages.error(self.request, 'Installation error.')
@@ -317,6 +325,12 @@ class DownloadModulePaid(DownloadModuleBase):
         release_id = module_data.get('release_id')
 
         if release_id:
+            self.expected_name = module_name
+            installed = Module.objects.filter(
+                name=module_name, custom=False, track='paid',
+            ).first()
+            if installed:
+                self.refresh_token = installed.refresh_token
             refresh_token = self._get_access_token(release_id)
             # check get token success
             if not refresh_token:
@@ -332,32 +346,40 @@ class DownloadModulePaid(DownloadModuleBase):
             messages.error(self.request, "There is no available modules to update.")
 
     def _get_access_token(self, release_id):
-        if self.license_key:
-            # request access token by license_key
-            data = {
-                "key": self.license_key
-            }
-            token_response = self.plugins_api.get_access_token(release_id, data=data)
-        else:
-            data = {
-                'key': self.refresh_token
-            }
+        if self.refresh_token:
+            data = {'key': self.refresh_token, 'license_key': self.license_key}
             token_response = self.plugins_api.refresh_token(release_id, data=data)
+        else:
+            data = {'key': self.license_key, 'reserve': '1'}
+            token_response = self.plugins_api.get_access_token(release_id, data=data)
 
         if self.plugins_api.errors:
-            if token_response.status_code == 403:
+            if token_response is None:
+                messages.error(self.request, 'Plugin service is unavailable.')
+            elif token_response.status_code == 403:
                 messages.error(self.request, "You have no permissions to this plugin.")
             elif token_response.status_code == 404:
                 messages.error(self.request, "Plugin does not exists.")
             else:
                 messages.error(self.request, "Service error.")
         else:
+            self.pending = token_response.get('pending') is True
             access_token = token_response.get('access_token')
             self.plugins_api.fetch_token(access_token)
 
             # set refresh token
             self.refresh_token = token_response.get('refresh_token')
             return self.refresh_token
+
+    def _confirm_installation(self, module):
+        result = self.plugins_api.check_installation(
+            module.name, self.refresh_token, self.license_key, confirm=True,
+        )
+        if not isinstance(result, dict) or result.get('active') is not True:
+            raise ValueError('Could not confirm the installation with Xabber Plugins.')
+        self.refresh_token = result['refresh_token']
+        module.refresh_token = self.refresh_token
+        module.save(update_fields=['refresh_token'])
 
 
 class DeleteModule(LoginRequiredMixin, TemplateView):

@@ -199,8 +199,9 @@ def get_modules_config():
 
 def get_premium_entitlements():
     modules = Module.objects.filter(
-        custom=False, expires__gt=timezone.now(), jwt__isnull=False,
-    ).exclude(jwt='').order_by('name')
+        custom=False, track='paid', refresh_token__isnull=False,
+        expires__gt=timezone.now(), jwt__isnull=False,
+    ).exclude(refresh_token='').exclude(jwt='').order_by('name')
     return [
         {'uri': 'urn:xabber:plugins:' + name, 'jwt': token}
         for name, token in modules.values_list('name', 'jwt')
@@ -531,6 +532,20 @@ def get_disco_server_info(host):
     )
 
 
+class DiscoDumper(yaml.SafeDumper):
+    """ejabberd decodes plain scalars as atoms, but XMPP fields need binaries."""
+
+    def represent_mapping(self, tag, mapping, flow_style=None):
+        node = super().represent_mapping(tag, mapping, flow_style)
+        for key, value in node.value:
+            if key.value == 'name' and isinstance(value, yaml.ScalarNode):
+                value.style = '"'
+            elif key.value == 'urls' and isinstance(value, yaml.SequenceNode):
+                for url in value.value:
+                    url.style = '"'
+        return node
+
+
 def add_disco_server_info(config, server_info, level):
     """Merge generated records into the template's mod_disco declaration."""
     if not server_info:
@@ -549,8 +564,9 @@ def add_disco_server_info(config, server_info, level):
         end += 1
     options = yaml.safe_load('\n'.join(lines[start:end]))['mod_disco'] or {}
     options.setdefault('server_info', []).extend(server_info)
-    disco_config = yaml.safe_dump(
+    disco_config = yaml.dump(
         {'mod_disco': options},
+        Dumper=DiscoDumper,
         allow_unicode=True,
         default_flow_style=False,
         sort_keys=False,

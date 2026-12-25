@@ -244,10 +244,12 @@ class PluginsPriceCollector:
         for pocket in pockets:
             plugins = pocket.get('plugins')
             pocket_id = pocket.get('product_id')
-            if not plugins:
-                continue
-
-            for plugin in plugins:
+            prices = pocket.get('prices') or []
+            processed_products[pocket_id] = {
+                'price_data': prices[0] if prices else None,
+                'subscribe_id': pocket_id,
+            }
+            for plugin in plugins or []:
                 plugin_id = plugin.get('product_id')
                 processed_products[plugin_id] = {
                     'price_data': None,

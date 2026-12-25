@@ -27,6 +27,52 @@ from xabber_server_panel.base_modules.modules.utils import (
 from xabber_server_panel.base_modules.users.models import User
 
 
+class PackageInstallationTests(TestCase):
+    def setUp(self):
+        from .views import DownloadModulePaid
+        self.view = DownloadModulePaid()
+        self.view.plugins_api = self.enterContext(patch(
+            'xabber_server_panel.base_modules.modules.views.PluginsApi',
+        )).return_value
+        self.view.request = None
+        self.view.license_key = 'fresh-license'
+        self.messages = self.enterContext(patch('xabber_server_panel.base_modules.modules.views.messages'))
+
+    def test_failed_installation_releases_only_new_booking(self):
+        api = self.view.plugins_api
+        api.errors = []
+        api.get_access_token.return_value = {
+            'access_token': 'download', 'refresh_token': 'reservation', 'pending': True,
+        }
+        self.view._get_access_token(12)
+        api.get_access_token.assert_called_once_with(12, data={'key': 'fresh-license', 'reserve': '1'})
+        api.raw_response.ok = False
+        self.view._download_module(12, None, '')
+        api.delete_refresh_token.assert_called_once()
+        api.fetch_token.assert_called_with('reservation')
+
+    def test_update_does_not_consume_or_cancel_a_new_instance(self):
+        api = self.view.plugins_api
+        api.errors = []
+        api.get_plugins.return_value = {'xabber_server': {'paid': {'release_id': 12}}}
+        api.refresh_token.return_value = {
+            'access_token': 'download', 'refresh_token': 'seat', 'pending': False,
+        }
+        Module.objects.create(name='xabber_server', version='1', track='paid', refresh_token='seat')
+        api.raw_response.ok = False
+        self.view._handle_download('xabber_server')
+        api.get_access_token.assert_not_called()
+        api.refresh_token.assert_called_once_with(12, data={'key': 'seat', 'license_key': 'fresh-license'})
+        api.delete_refresh_token.assert_not_called()
+
+    def test_empty_package_is_listed_with_its_own_purchase_link(self):
+        from .utils import PluginsPriceCollector
+        catalog = PluginsPriceCollector(None)._process_products([
+            {'group': 'pocket', 'product_id': 'xabber_server', 'plugins': []},
+        ])
+        self.assertEqual(catalog['xabber_server']['subscribe_id'], 'xabber_server')
+
+
 class PremiumEntitlementTests(TestCase):
     def setUp(self):
         private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -42,77 +88,20 @@ class PremiumEntitlementTests(TestCase):
         self.exp = int((datetime.now(datetime_timezone.utc) + timedelta(hours=1)).timestamp())
 
     @override_settings(XABBER_SERVICES_LICENSE_ISSUER='accounts.xabber.com')
-    def test_validates_short_plugin_id_and_nested_token(self):
-        nested = jwt.encode(
-            {
-                'iss': 'accounts.xabber.com',
-                'iat': self.exp - 3600,
-                'exp': self.exp,
-                'pluginid': 'example_plugin',
-            },
-            self.private_key,
-            algorithm='RS256',
-        )
-        outer = jwt.encode(
-            {
-                'iss': 'accounts.xabber.com',
-                'exp': self.exp,
-                'type': 'license_key',
-                'serverEntitlements': [{
-                    'premium': True,
-                    'plugins': [{
-                        'pluginId': 'example_plugin',
-                        'expires': self.exp,
-                        'alg': 'RS256',
-                        'jwt': nested,
-                    }],
-                }],
-            },
-            self.private_key,
-            algorithm='RS256',
-        )
+    def test_legacy_child_entries_are_ignored(self):
+        self.setup_sync()
+        self.module.jwt = 'legacy'
+        self.module.expires = timezone.now() + timedelta(days=1)
+        self.module.save()
+        self.sync({'premium': True, 'plugins': [self.plugin()]})
+        self.assertIsNone(self.module.jwt)
+        self.assertIsNone(self.module.expires)
+        self.instances.check_installation.assert_not_called()
 
-        self.assertEqual(
-            validate_premium_entitlements(outer, self.public_key),
-            [{
-                'uri': 'urn:xabber:plugins:example_plugin',
-                'jwt': nested,
-                'expires': self.exp,
-            }],
-        )
-
-    @override_settings(XABBER_SERVICES_LICENSE_ISSUER='accounts.xabber.com')
-    def test_drops_nested_token_with_mismatched_plugin_id(self):
-        nested = jwt.encode(
-            {
-                'iss': 'accounts.xabber.com',
-                'iat': self.exp - 3600,
-                'exp': self.exp,
-                'pluginid': 'another_plugin',
-            },
-            self.private_key,
-            algorithm='RS256',
-        )
-        outer = jwt.encode(
-            {
-                'iss': 'accounts.xabber.com',
-                'exp': self.exp,
-                'type': 'license_key',
-                'serverEntitlements': [{
-                    'premium': True,
-                    'plugins': [{
-                        'pluginId': 'example_plugin',
-                        'expires': self.exp,
-                        'alg': 'RS256',
-                        'jwt': nested,
-                    }],
-                }],
-            },
-            self.private_key,
-            algorithm='RS256',
-        )
-
-        self.assertEqual(validate_premium_entitlements(outer, self.public_key), [])
+    def test_invalid_module_id_does_not_publish(self):
+        self.setup_sync()
+        self.sync(self.plugin(signed_name='gallery'))
+        self.assertIsNone(self.module.jwt)
 
     def test_renders_entitlement_as_disco_server_info(self):
         config = '      mod_disco: {}\n      mod_ping: {}\n'
@@ -122,6 +111,9 @@ class PremiumEntitlementTests(TestCase):
             'expires': self.exp,
         }]), level=3)
 
+        self.assertIn('name: "urn:xabber:plugins:example_plugin"', result)
+        self.assertIn('- "header.payload.signature"', result)
+        self.assertIn('- mod_disco', result)
         self.assertEqual(
             yaml.safe_load(result)['mod_disco']['server_info'],
             [{
@@ -130,7 +122,6 @@ class PremiumEntitlementTests(TestCase):
                 'urls': ['header.payload.signature'],
             }],
         )
-
 
     def setup_sync(self):
         directory = TemporaryDirectory()
@@ -146,21 +137,23 @@ class PremiumEntitlementTests(TestCase):
             token='services-token', jid='owner@example.com',
             expires=timezone.now() + timedelta(days=1),
         )
-        self.module = Module.objects.create(name='gallery', version='1')
+        self.module = Module.objects.create(name='xabber_server', version='1', track='paid', refresh_token='seat')
         premium = 'xabber_server_panel.base_modules.modules.premium.'
         self.api = self.enterContext(patch(premium + 'XabberServicesApi')).return_value
+        self.instances = self.enterContext(patch(premium + 'PluginsApi')).return_value
+        self.instances.check_installation.return_value = {'active': True, 'refresh_token': 'seat'}
         self.api.errors = []
         self.api.license_signing_key.return_value = self.public_key
         self.reload = self.enterContext(patch(premium + 'EjabberdAPI')).return_value.reload_config
 
-    def plugin(self, name='gallery', issued=None, signed_name=None):
+    def plugin(self, name='xabber_server', issued=None, signed_name=None):
         token = jwt.encode({
             'iss': settings.XABBER_SERVICES_LICENSE_ISSUER,
             'iat': issued or self.exp - 3600,
             'exp': self.exp,
             'pluginid': signed_name or name,
         }, self.private_key, algorithm='RS256')
-        return {'pluginId': name, 'expires': self.exp, 'alg': 'RS256', 'jwt': token}
+        return {'premium': True, 'productId': name, 'expires': self.exp, 'alg': 'RS256', 'jwt': token}
 
     def sync(self, *plugins):
         payload = {
@@ -169,7 +162,11 @@ class PremiumEntitlementTests(TestCase):
             'type': 'license_key',
         }
         if plugins:
-            payload['serverEntitlements'] = [{'premium': True, 'plugins': plugins}]
+            payload['serverEntitlements'] = list(plugins)
+            payload['services'] = [
+                {'type': 'pocket', 'serviceId': item.get('productId'), 'quantity': 1, 'expires': self.exp}
+                for item in plugins
+            ]
         self.api.license_key.return_value = {
             'license_key': jwt.encode(payload, self.private_key, algorithm='RS256'),
         }
@@ -177,7 +174,28 @@ class PremiumEntitlementTests(TestCase):
         self.module.refresh_from_db()
         return result
 
-    def test_only_installed_plugins_survive_local_rebuilds(self):
+    def test_ordinary_plugin_cannot_replace_the_package(self):
+        self.setup_sync()
+        self.module.delete()
+        child = Module.objects.create(name='gallery', version='1', track='paid', refresh_token='other')
+        self.module = child
+        self.sync(self.plugin())
+        self.instances.check_installation.assert_not_called()
+        self.assertNotIn('urn:xabber:plugins:', self.config.read_text())
+
+    def test_confirmed_installation_renews_and_keeps_right_on_gallery_removal(self):
+        self.setup_sync()
+        child = Module.objects.create(name='gallery', version='1', track='paid', refresh_token='child')
+        self.instances.check_installation.return_value = {'active': True, 'refresh_token': 'renewed'}
+        self.sync(self.plugin())
+        self.assertEqual(self.module.refresh_token, 'renewed')
+        child.delete()
+        self.assertFalse(make_xmpp_config())
+        self.assertIn('urn:xabber:plugins:xabber_server', self.config.read_text())
+        self.assertNotIn('urn:xabber:plugins:gallery', self.config.read_text())
+        self.reload.assert_called_once()
+
+    def test_only_installed_packages_survive_local_rebuilds(self):
         self.setup_sync()
         entry = self.plugin()
         self.assertEqual(len(self.sync(entry, self.plugin('missing'))), 1)
@@ -238,13 +256,14 @@ class PremiumEntitlementTests(TestCase):
 
     def test_signed_id_must_match_module_and_expiry(self):
         self.setup_sync()
-        uri = 'urn:xabber:plugins:gallery'
+        uri = 'urn:xabber:plugins:xabber_server'
         entry = self.plugin()
-        entry['pluginId'] = uri
+        entry['productId'] = uri
         self.sync(entry)
-        self.assertEqual(self.module.jwt, entry['jwt'])
+        self.assertIsNone(self.module.jwt)
         self.sync(self.plugin(signed_name=uri))
         self.assertIsNone(self.module.jwt)
+        entry = self.plugin()
         entry['expires'] += 1
         self.sync(entry)
         self.assertIsNone(self.module.jwt)
@@ -295,6 +314,25 @@ class PremiumEntitlementTests(TestCase):
             with self.assertRaises(yaml.YAMLError):
                 make_xmpp_config()
         self.assertEqual(self.config.read_text(), before)
+
+
+    def test_deleted_instance_and_disconnected_plugins_remove_premium(self):
+        self.setup_sync()
+        self.sync(self.plugin())
+        self.assertIsNotNone(self.module.jwt)
+        self.instances.check_installation.return_value = None
+        self.sync(self.plugin())
+        self.assertIsNone(self.module.jwt)
+        self.assertNotIn('urn:xabber:plugins:', self.config.read_text())
+
+    def test_children_and_free_modules_do_not_grant_server_status(self):
+        self.setup_sync()
+        Module.objects.create(name='gallery', version='1', track='paid', refresh_token='other')
+        self.module.track = 'free'
+        self.module.save()
+        self.sync(self.plugin())
+        self.assertNotIn('urn:xabber:plugins:', self.config.read_text())
+        self.instances.check_installation.assert_not_called()
 
 
 class PluginReleaseNotificationTests(TestCase):

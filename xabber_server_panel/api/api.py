@@ -557,6 +557,15 @@ class PluginsApi(BaseAPI):
         self._call_method('post', url, data=data)
         return self.response
 
+    def check_installation(self, name, refresh_token, license_key, confirm=False):
+        self._call_method('post', '/token/check/', data={
+            'name': name,
+            'key': refresh_token,
+            'license_key': license_key,
+            'confirm': '1' if confirm else '0',
+        })
+        return self.response
+
     def delete_refresh_token(self):
         """
             Args: key

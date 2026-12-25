@@ -31,13 +31,17 @@ class ModuleInstaller:
         track='',
         description='',
         created=date.today(),
-        refresh_token=''
+        refresh_token='',
+        confirm_installation=None,
+        expected_name=None,
     ):
         self.uploaded_file = uploaded_file
         self.custom = custom
         self.track = track
         self.description = description
         self.refresh_token = refresh_token
+        self.confirm_installation = confirm_installation
+        self.expected_name = expected_name
         self.created = created
         self.temp_extract_dir = os.path.join(settings.BASE_DIR, 'temp_extract')
         self.rollback_dir = None
@@ -66,6 +70,8 @@ class ModuleInstaller:
                 self._safe_extract(tar, self.temp_extract_dir)
 
             module_name, version = self._check_version()
+            if self.expected_name and module_name != self.expected_name:
+                raise ValueError('Downloaded module name does not match the requested release.')
 
             # Get nested dir inside 'panel'
             panel_path = os.path.join(self.temp_extract_dir, 'panel')
@@ -402,6 +408,8 @@ class ModuleInstaller:
         # Delete temporary dir
         shutil.rmtree(self.temp_extract_dir)
 
+        if self.confirm_installation:
+            self.confirm_installation(module)
         get_app_template_dirs.cache_clear()
         if self.custom:
             if make_xmpp_config():

@@ -1,4 +1,4 @@
-"""Validation and synchronization of Services premium plugin entitlements."""
+"""Validation and synchronization of Services premium package entitlements."""
 
 from datetime import datetime, timezone as datetime_timezone
 
@@ -9,7 +9,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from xabber_server_panel.api.api import EjabberdAPI, XabberServicesApi
+from xabber_server_panel.api.api import EjabberdAPI, PluginsApi, XabberServicesApi
 from xabber_server_panel.base_modules.config.utils import make_xmpp_config
 from xabber_server_panel.base_modules.modules.models import XServicesToken
 from xabber_server_panel.base_modules.config.models import Module
@@ -20,16 +20,6 @@ PLUGIN_URI_PREFIX = 'urn:xabber:plugins:'
 
 class PremiumEntitlementError(ValueError):
     """License data cannot be used to publish premium plugin information."""
-
-
-def normalize_plugin_uri(plugin_id):
-    if not isinstance(plugin_id, str) or not plugin_id:
-        raise PremiumEntitlementError('Invalid plugin ID.')
-    if plugin_id.startswith(PLUGIN_URI_PREFIX):
-        plugin_id = plugin_id[len(PLUGIN_URI_PREFIX):]
-    if not plugin_id or ':' in plugin_id:
-        raise PremiumEntitlementError('Invalid plugin ID.')
-    return '{}{}'.format(PLUGIN_URI_PREFIX, plugin_id)
 
 
 def plugin_expiry(token, public_key, name):
@@ -70,38 +60,37 @@ def validate_premium_entitlements(license_key, public_key):
     if not isinstance(entitlements, list):
         return []
 
+    services = payload.get('services')
+    if not isinstance(services, list):
+        return []
+    packages = {
+        row['serviceId']: row['expires'] for row in services
+        if isinstance(row, dict) and row.get('type') == 'pocket'
+        and isinstance(row.get('serviceId'), str)
+        and type(row.get('expires')) in (int, float)
+        and type(row.get('quantity')) is int and row['quantity'] > 0
+    }
+
     verified = {}
     for entitlement in entitlements:
         if not isinstance(entitlement, dict) or entitlement.get('premium') is not True:
             continue
-        plugins = entitlement.get('plugins', [])
-        if not isinstance(plugins, list):
+        name = entitlement.get('productId')
+        if not isinstance(name, str) or not name or ':' in name or name not in packages:
             continue
-        for plugin in plugins:
-            if not isinstance(plugin, dict):
-                continue
-            try:
-                plugin_uri = normalize_plugin_uri(plugin.get('pluginId'))
-                if plugin.get('alg') != 'RS256':
-                    raise PremiumEntitlementError('Unexpected plugin JWT algorithm.')
-                token = plugin.get('jwt')
-                if not isinstance(token, str) or not token:
-                    raise PremiumEntitlementError('Missing plugin JWT.')
-                name = plugin_uri[len(PLUGIN_URI_PREFIX):]
-                expiry = plugin_expiry(token, public_key, name)
-                expires = plugin.get('expires')
-                if type(expires) is not int or expires != expiry.timestamp():
-                    continue
-            except (jwt.PyJWTError, TypeError, ValueError, OverflowError, OSError):
-                continue
-
-            existing = verified.get(plugin_uri)
-            if existing is None or expires > existing['expires']:
-                verified[plugin_uri] = {
-                    'uri': plugin_uri,
-                    'jwt': token,
-                    'expires': expires,
-                }
+        token = entitlement.get('jwt')
+        if entitlement.get('alg') != 'RS256' or not isinstance(token, str) or not token:
+            continue
+        try:
+            expiry = plugin_expiry(token, public_key, name)
+        except (jwt.PyJWTError, TypeError, ValueError, OverflowError, OSError):
+            continue
+        expires = entitlement.get('expires')
+        if type(expires) is not int or expires != expiry.timestamp() or expires > packages[name]:
+            continue
+        uri = PLUGIN_URI_PREFIX + name
+        if uri not in verified or expires > verified[uri]['expires']:
+            verified[uri] = {'uri': uri, 'jwt': token, 'expires': expires}
 
     return [verified[uri] for uri in sorted(verified)]
 
@@ -123,7 +112,10 @@ def reconcile_entitlements(entitlements, public_key):
         Q(name__in=verified) | Q(jwt__isnull=False) | Q(expires__isnull=False),
     )
     for module in candidates.select_for_update().order_by('name'):
-        entry = verified.get(module.name) if not module.custom else None
+        entry = verified.get(module.name)
+        if (module.custom or module.track != 'paid' or not module.refresh_token
+                or (entry and entry['installation'] != module.refresh_token)):
+            entry = None
         if entry is None:
             if module.jwt is not None or module.expires is not None:
                 module.jwt = module.expires = None
@@ -135,8 +127,28 @@ def reconcile_entitlements(entitlements, public_key):
             module.jwt = entry['jwt']
             module.expires = expires
             module.save(update_fields=['jwt', 'expires'])
-        installed.append(dict(entry, jwt=module.jwt))
+        if entry['renewed'] != module.refresh_token:
+            module.refresh_token = entry['renewed']
+            module.save(update_fields=['refresh_token'])
+        installed.append({'uri': entry['uri'], 'jwt': module.jwt, 'expires': entry['expires']})
     return installed
+
+
+def check_installations(entries, license_key):
+    """Only publish a paid package while its own seat is confirmed."""
+    rights = {entry['uri'][len(PLUGIN_URI_PREFIX):]: entry for entry in entries}
+    candidates = Module.objects.filter(
+        name__in=rights, custom=False, track='paid',
+    ).exclude(refresh_token=None).exclude(refresh_token='')
+    verified = []
+    for module in candidates:
+        result = PluginsApi().check_installation(module.name, module.refresh_token, license_key)
+        if not isinstance(result, dict) or result.get('active') is not True:
+            continue
+        token = result.get('refresh_token')
+        if isinstance(token, str) and token:
+            verified.append(dict(rights[module.name], installation=module.refresh_token, renewed=token))
+    return verified
 
 
 def sync_premium_entitlements():
@@ -152,7 +164,8 @@ def sync_premium_entitlements():
         public_key = api.license_signing_key() if license_key and not api.errors else None
         if license_key and public_key and not api.errors:
             try:
-                entitlements = validate_premium_entitlements(license_key, public_key)
+                entries = validate_premium_entitlements(license_key, public_key)
+                entitlements = check_installations(entries, license_key)
             except PremiumEntitlementError:
                 entitlements = []
 
