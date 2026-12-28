@@ -22,13 +22,15 @@ class PremiumEntitlementError(ValueError):
     """License data cannot be used to publish premium plugin information."""
 
 
-def plugin_expiry(token, public_key, name):
+def plugin_expiry(token, name):
     payload = jwt.decode(
         token,
-        public_key,
-        algorithms=['RS256'],
         issuer=settings.XABBER_SERVICES_LICENSE_ISSUER,
-        options={'require': ['iss', 'iat', 'exp', 'pluginid']},
+        options={
+            'verify_signature': False, 'verify_exp': True, 'verify_iat': True,
+            'verify_iss': True, 'verify_aud': True,
+            'require': ['iss', 'iat', 'exp', 'pluginid'],
+        },
     )
     if (payload['pluginid'] != name or type(payload['exp']) is not int
             or type(payload['iat']) is not int):
@@ -36,8 +38,8 @@ def plugin_expiry(token, public_key, name):
     return datetime.fromtimestamp(payload['exp'], tz=datetime_timezone.utc)
 
 
-def validate_premium_entitlements(license_key, public_key):
-    """Return verified URI/JWT pairs from a Services license key.
+def validate_premium_entitlements(license_key):
+    """Validate claims and return URI/JWT pairs without verifying signatures.
 
     A malformed entitlement is ignored independently. An invalid outer license
     key invalidates the complete premium payload.
@@ -45,10 +47,12 @@ def validate_premium_entitlements(license_key, public_key):
     try:
         payload = jwt.decode(
             license_key,
-            public_key,
-            algorithms=['RS256'],
             issuer=settings.XABBER_SERVICES_LICENSE_ISSUER,
-            options={'require': ['exp', 'iss', 'type']},
+            options={
+                'verify_signature': False, 'verify_exp': True, 'verify_iss': True,
+                'verify_iat': True, 'verify_aud': True,
+                'require': ['exp', 'iss', 'type'],
+            },
         )
     except (jwt.PyJWTError, TypeError, ValueError, OverflowError) as error:
         raise PremiumEntitlementError('Invalid license key.') from error
@@ -82,7 +86,7 @@ def validate_premium_entitlements(license_key, public_key):
         if entitlement.get('alg') != 'RS256' or not isinstance(token, str) or not token:
             continue
         try:
-            expiry = plugin_expiry(token, public_key, name)
+            expiry = plugin_expiry(token, name)
         except (jwt.PyJWTError, TypeError, ValueError, OverflowError, OSError):
             continue
         expires = entitlement.get('expires')
@@ -95,17 +99,8 @@ def validate_premium_entitlements(license_key, public_key):
     return [verified[uri] for uri in sorted(verified)]
 
 
-def can_reuse_token(module, public_key, expires):
-    if not module.jwt or module.expires != expires:
-        return False
-    try:
-        return plugin_expiry(module.jwt, public_key, module.name) == expires
-    except (jwt.PyJWTError, TypeError, ValueError, OverflowError, OSError):
-        return False
-
-
 @transaction.atomic
-def reconcile_entitlements(entitlements, public_key):
+def reconcile_entitlements(entitlements):
     verified = {item['uri'][len(PLUGIN_URI_PREFIX):]: item for item in entitlements}
     installed = []
     candidates = Module.objects.filter(
@@ -123,7 +118,7 @@ def reconcile_entitlements(entitlements, public_key):
             continue
 
         expires = datetime.fromtimestamp(entry['expires'], tz=datetime_timezone.utc)
-        if not can_reuse_token(module, public_key, expires):
+        if module.jwt != entry['jwt'] or module.expires != expires:
             module.jwt = entry['jwt']
             module.expires = expires
             module.save(update_fields=['jwt', 'expires'])
@@ -152,24 +147,22 @@ def check_installations(entries, license_key):
 
 
 def sync_premium_entitlements():
-    """Fetch, verify, and apply current premium server-info entries."""
+    """Fetch claims, confirm installations, and apply premium server info."""
     entitlements = []
-    public_key = None
     token = XServicesToken.objects.filter(expires__gt=timezone.now()).first()
 
     if token:
         api = XabberServicesApi()
         response = api.license_key(data={'token': token.token})
         license_key = response.get('license_key') if isinstance(response, dict) else None
-        public_key = api.license_signing_key() if license_key and not api.errors else None
-        if license_key and public_key and not api.errors:
+        if license_key and not api.errors:
             try:
-                entries = validate_premium_entitlements(license_key, public_key)
+                entries = validate_premium_entitlements(license_key)
                 entitlements = check_installations(entries, license_key)
             except PremiumEntitlementError:
                 entitlements = []
 
-    installed = reconcile_entitlements(entitlements, public_key)
+    installed = reconcile_entitlements(entitlements)
     if make_xmpp_config():
         EjabberdAPI().reload_config()
     return installed

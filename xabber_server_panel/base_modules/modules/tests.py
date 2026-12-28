@@ -104,10 +104,6 @@ class PremiumEntitlementTests(TestCase):
             format=serialization.PrivateFormat.PKCS8,
             encryption_algorithm=serialization.NoEncryption(),
         )
-        self.public_key = private_key.public_key().public_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PublicFormat.SubjectPublicKeyInfo,
-        )
         self.exp = int((datetime.now(datetime_timezone.utc) + timedelta(hours=1)).timestamp())
 
     @override_settings(XABBER_SERVICES_LICENSE_ISSUER='accounts.xabber.com')
@@ -166,7 +162,6 @@ class PremiumEntitlementTests(TestCase):
         self.instances = self.enterContext(patch(premium + 'PluginsApi')).return_value
         self.instances.check_installation.return_value = {'active': True, 'refresh_token': 'seat'}
         self.api.errors = []
-        self.api.license_signing_key.return_value = self.public_key
         self.reload = self.enterContext(patch(premium + 'EjabberdAPI')).return_value.reload_config
 
     def plugin(self, name='sample_package', issued=None, signed_name=None):
@@ -252,9 +247,10 @@ class PremiumEntitlementTests(TestCase):
         set_premium_discovery(self.module.name, False)
         self.assertTrue(make_xmpp_config())
         self.assertFalse(make_xmpp_config())
-        self.sync(self.plugin(issued=self.exp - 3610), other)
+        updated = self.plugin(issued=self.exp - 3610)
+        self.sync(updated, other)
         self.reload.assert_not_called()
-        self.assertEqual(self.module.jwt, package['jwt'])
+        self.assertEqual(self.module.jwt, updated['jwt'])
         self.assertEqual(self.module.refresh_token, 'seat')
         self.assertEqual(self.module.expires.timestamp(), self.exp)
         yaml_text = self.config.read_text()
@@ -264,7 +260,7 @@ class PremiumEntitlementTests(TestCase):
 
         set_premium_discovery(self.module.name, True)
         self.assertTrue(make_xmpp_config())
-        self.assertEqual(self.config.read_text().count(package['jwt']), 2)
+        self.assertEqual(self.config.read_text().count(updated['jwt']), 2)
 
     def test_hidden_package_still_renews_and_expires(self):
         self.setup_sync()
@@ -280,7 +276,7 @@ class PremiumEntitlementTests(TestCase):
         set_premium_discovery(self.module.name, True)
         self.assertFalse(make_xmpp_config())
 
-    def test_reuses_token_and_updates_only_when_needed(self):
+    def test_uses_fresh_token_and_updates_only_when_needed(self):
         self.setup_sync()
         original = self.plugin()
         self.sync(original)
@@ -288,19 +284,23 @@ class PremiumEntitlementTests(TestCase):
         self.reload.reset_mock()
         before = self.config.stat().st_mtime_ns
         fresh = self.plugin(issued=self.exp - 3610)
-        self.sync(fresh)
+        self.sync(original)
         self.assertEqual(self.module.jwt, original['jwt'])
         self.assertEqual(self.config.stat().st_mtime_ns, before)
         self.reload.assert_not_called()
-        Module.objects.filter(pk=self.module.pk).update(jwt='broken')
         self.sync(fresh)
         self.assertEqual(self.module.jwt, fresh['jwt'])
         self.reload.assert_called_once()
+        self.reload.reset_mock()
+        Module.objects.filter(pk=self.module.pk).update(jwt='broken')
+        self.sync(fresh)
+        self.assertEqual(self.module.jwt, fresh['jwt'])
+        self.reload.assert_not_called()
         self.exp += 7200
         renewed = self.plugin(issued=self.exp - 10800)
         self.sync(renewed)
         self.assertEqual(self.module.jwt, renewed['jwt'])
-        self.assertEqual(self.reload.call_count, 2)
+        self.reload.assert_called_once()
 
     def test_expiry_before_cron_and_revocation(self):
         self.setup_sync()
@@ -339,7 +339,6 @@ class PremiumEntitlementTests(TestCase):
         old = self.module.jwt
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         self.private_key = key
-        self.api.license_signing_key.return_value = key.public_key()
         replacement = self.plugin()
         self.sync(replacement)
         self.assertNotEqual(old, self.module.jwt)
@@ -349,6 +348,16 @@ class PremiumEntitlementTests(TestCase):
         self.assertIsNone(self.module.jwt)
         self.assertIsNone(self.module.expires)
         self.assertNotIn('urn:xabber:plugins:', self.config.read_text())
+
+    def test_sync_does_not_request_signing_key_or_verify_nested_signature(self):
+        self.setup_sync()
+        self.private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        entry = self.plugin()
+        self.private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        self.sync(entry)
+        self.api.license_signing_key.assert_not_called()
+        self.assertEqual(self.module.jwt, entry['jwt'])
+        self.instances.check_installation.assert_called_once()
 
     def test_preserves_template_entries_and_options(self):
         config = """      mod_disco:
