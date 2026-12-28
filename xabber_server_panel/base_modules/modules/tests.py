@@ -27,6 +27,29 @@ from xabber_server_panel.base_modules.modules.utils import (
 from xabber_server_panel.base_modules.users.models import User
 
 
+class PluginsPriceCollectorTests(SimpleTestCase):
+    def test_package_and_included_plugin_link_to_package_without_display_price(self):
+        from .utils import PluginsPriceCollector
+
+        catalog = PluginsPriceCollector(None)._process_products([
+            {'group': 'pocket', 'product_id': 'premium_server',
+             'prices': [{'price': 0, 'period': 'monthly'}],
+             'plugins': [{'product_id': 'gallery'}]},
+            {'group': 'plugin', 'product_id': 'gallery',
+             'prices': [{'price': 1, 'period': 'monthly'}]},
+            {'group': 'plugin', 'product_id': 'independent',
+             'prices': [{'price': 3, 'period': 'monthly'}]},
+        ])
+
+        package_link = {'price_data': None, 'subscribe_id': 'premium_server'}
+        self.assertEqual(catalog['premium_server'], package_link)
+        self.assertEqual(catalog['gallery'], package_link)
+        self.assertEqual(catalog['independent'], {
+            'price_data': {'price': 3, 'period': 'monthly'},
+            'subscribe_id': 'independent',
+        })
+
+
 class PackageInstallationTests(TestCase):
     def setUp(self):
         from .views import DownloadModulePaid
